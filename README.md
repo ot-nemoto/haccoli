@@ -83,10 +83,13 @@ SES がサンドボックスの間は **受信者のアドレスも検証が必�
 #### 2. CDK ブートストラップと GitHub 用デプロイロールの作成
 
 ```bash
+# dev の例。prod では bootstrap・deploy の両方を -c env=prod にする
+# （ロールは GitHub の Environment ごとに信頼する。prod の手順は docs/runbook.md 4 章）
 npm ci
 # デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
 export HACCOLI_ACCOUNT_ID=<ACCOUNT_ID>
-npm run cdk -- bootstrap aws://<ACCOUNT_ID>/ap-northeast-1
+# bootstrap もアプリを読み込むため、-c env・-c ci が要る（ブートストラップの内容には影響しない）
+npm run cdk -- bootstrap aws://<ACCOUNT_ID>/ap-northeast-1 -c env=dev -c ci=true
 npm run cdk -- deploy Haccoli-ci -c env=dev -c ci=true
 # 出力 DeployRoleArn を控える
 ```

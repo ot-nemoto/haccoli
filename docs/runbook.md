@@ -206,7 +206,7 @@ npm run admin -- -e <env> result:export --exam <examId> --out results.csv
 - 共有するときは社内の決められた場所に置き、手元のファイルは用が済んだら削除します。リポジトリには置きません（コミットしない）。
 - 管理画面では「採点結果」で課題を選び、「CSV を出力」を押します。CLI と同じ形式の CSV がダウンロードされます。ブラウザのダウンロード先に保存されるため、ファイルの権限は CLI のように 600 にはなりません。扱いは CLI と同じです。
 - 出力したことは、CLI・管理画面のどちらでも監査ログに「採点結果の出力」として残ります（対象は課題 ID。個人情報は記録しません）。
-- 管理画面から出力できるのは、受験が 1,000 件まで、CSV が約 3.7 MB までです。超える場合は「CLI の result:export で出力してください」と表示されるので、CLI で出力します（この場合、出力は監査ログに記録されません）。
+- 管理画面から出力できるのは、受験が 1,000 件まで、CSV が約 3.7 MB までです。超える場合は「CLI の result:export で出力してください」と表示されるので、CLI で出力します。画面で上限を超えて出力できなかったときは、監査ログに記録されません（CLI で出力した分は記録されます）。
 
 ### 2.8 個人データを削除する
 
@@ -396,10 +396,14 @@ prod は dev とは別の AWS アカウントに作ります。初回に 1 回�
 npm ci
 # デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
 export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
-npm run cdk -- bootstrap aws://<PROD_ACCOUNT_ID>/ap-northeast-1   # 別のリージョンにする場合は、そのリージョンを指定し HACCOLI_REGION も設定する
+# bootstrap もアプリを読み込むため、-c env・-c ci が要る（ブートストラップの内容には影響しない）。
+# 別のリージョンにする場合は、そのリージョンを指定し HACCOLI_REGION も設定する
+npm run cdk -- bootstrap aws://<PROD_ACCOUNT_ID>/ap-northeast-1 -c env=prod -c ci=true
 npm run cdk -- deploy Haccoli-ci -c env=prod -c ci=true
 # 出力 DeployRoleArn を控える
 ```
+
+prod のアカウントに GitHub の OIDC プロバイダが既にある場合（1 アカウントに 1 つしか作れない）は、`deploy Haccoli-ci` に `-c oidcProviderArn=arn:aws:iam::<PROD_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付けます。付けないと、新しく作ろうとしてデプロイが失敗します。
 
 ### 4.4 GitHub の Environment を設定する
 
