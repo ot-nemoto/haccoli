@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { Context } from "@haccoli/admin-cli/context";
-import { type Browser, expect, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   type Actor,
   assignGrader,
@@ -7,28 +9,40 @@ import {
   type Fixture,
   openPage,
   prepare,
+  prepareStaff,
+  type StaffFixture,
   setUp,
   tearDown,
+  tearDownStaff,
   tinyZip,
 } from "../src/fixture.js";
 
+/** 候補者が提出するファイル。ダウンロードした中身・画面の SHA-256 と比べる */
+const SUBMITTED_ZIP = tinyZip("README.md", "# E2E\n");
+const SUBMITTED_SHA256 = createHash("sha256").update(SUBMITTED_ZIP).digest("hex");
+
 /**
- * 受験の発行 → 候補者の回答・提出 → 採点者の割り当て → 採点・確定 までの一連の流れ。
- * ログイン画面（OTP の入力）は対象外。
+ * 受験の発行 → 候補者の回答・提出 → 採点者の割り当て → 採点・確定 → 管理者の閲覧 までの一連の流れ。
+ * ログイン画面（OTP の入力）は対象外。提出ファイルのダウンロードは、実際の S3 の署名付き URL を通す
  */
 test.describe
   .serial("受験から採点の確定まで", () => {
     let ctx: Context;
     let candidateEmail: string;
     let f: Fixture;
+    let staff: StaffFixture;
 
     test.beforeAll(async () => {
       ({ ctx, candidateEmail } = await setUp());
       f = await prepare(ctx, candidateEmail);
+      staff = await prepareStaff(ctx);
     });
 
     test.afterAll(async () => {
-      if (ctx) await tearDown(ctx, candidateEmail);
+      if (!ctx) return;
+      const r = await Promise.allSettled([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]);
+      const failed = r.find((x) => x.status === "rejected");
+      if (failed) throw (failed as PromiseRejectedResult).reason;
     });
 
     test("候補者が回答して提出する", async ({ browser }) => {
@@ -45,7 +59,7 @@ test.describe
       await page.locator("#q-q4 input[type=file]").setInputFiles({
         name: "answer.zip",
         mimeType: "application/zip",
-        buffer: tinyZip("README.md", "# E2E\n"),
+        buffer: SUBMITTED_ZIP,
       });
       // 保存・アップロードの完了を待たずに提出する（通信中の提出は、完了を待ってから判定される。#19）
       await page.getByRole("button", { name: "すべて保存" }).click();
@@ -69,6 +83,8 @@ test.describe
       // 提出した回答が表示される
       await expect(page.getByText("E2E テストの回答です。")).toBeVisible();
       await expect(page.getByText("answer.zip")).toBeVisible();
+      // 提出ファイルは、画面の SHA-256 と一致する中身をダウンロードできる
+      await expectSubmittedFile(page);
 
       const scores = page.getByRole("spinbutton");
       await expect(scores).toHaveCount(4);
@@ -84,7 +100,41 @@ test.describe
       await expect(page.getByText("採点を確定しました。")).toBeVisible();
       expect(await attemptStatus(f)).toBe("GRADED");
     });
+
+    test("管理者が受験の詳細で、回答・採点・総評を見て、提出ファイルをダウンロードする", async ({
+      browser,
+    }) => {
+      await using session = await openPage(
+        browser,
+        staff.webUrl,
+        staff.admin.session,
+        `/admin/attempts/${f.attemptId}`,
+      );
+      const { page } = session;
+      const answers = page.getByRole("region", { name: "回答と採点" });
+      const q1 = answers.getByRole("region", { name: "問 1", exact: true });
+      await expect(q1).toContainText("E2E テストの回答です。");
+      await expect(q1).toContainText(`${f.grader.user.name}（確定）`);
+      await expect(q1).toContainText("40 点");
+      const totals = page.getByRole("table", { name: "合計と総評" });
+      await expect(totals).toContainText("90");
+      await expect(totals).toContainText("E2E テストの総評です。");
+      await expectSubmittedFile(page);
+    });
   });
+
+/** 画面に出ている SHA-256 が提出したファイルのもので、ダウンロードした中身も同じ */
+async function expectSubmittedFile(page: Page): Promise<void> {
+  await expect(page.locator(".file-answer .hash")).toHaveText(SUBMITTED_SHA256);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator(".file-answer").getByRole("button", { name: "ダウンロード" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("answer.zip");
+  // Playwright の一時ファイルのまま読み、コピーしない（提出物は信頼できないファイルとして扱う）
+  const bytes = await readFile(await download.path());
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(SUBMITTED_SHA256);
+}
 
 const open = (browser: Browser, f: Fixture, actor: Actor, path: string) =>
   openPage(browser, f.webUrl, actor.session, path);
