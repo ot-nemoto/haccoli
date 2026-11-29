@@ -399,4 +399,25 @@ describe("listAttemptsByCandidate", () => {
       expect.objectContaining({ ":pk": "CAND#me" }),
     );
   });
+
+  it("1 回で読み切れないときは、続きを最後まで読んで全部返す（新しい順のまま）", async () => {
+    const page2Key = { PK: "ATTEMPT#at2", SK: "META", GSI1PK: "CAND#me", GSI1SK: "ATTEMPT#2" };
+    ddbMock
+      .on(QueryCommand)
+      .resolvesOnce({
+        Items: [
+          { SK: "META", ...attempt, attemptId: "at3" },
+          { SK: "META", ...attempt, attemptId: "at2" },
+        ],
+        LastEvaluatedKey: page2Key,
+      })
+      .resolvesOnce({ Items: [{ SK: "META", ...attempt, attemptId: "at1" }] });
+    const res = await listAttemptsByCandidate(deps, "me");
+    expect(res.map((a) => a.attemptId)).toEqual(["at3", "at2", "at1"]);
+    const calls = ddbMock.commandCalls(QueryCommand).map((c) => c.args[0].input);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.ExclusiveStartKey).toBeUndefined();
+    expect(calls[1]?.ExclusiveStartKey).toEqual(page2Key);
+    expect(calls[1]?.ScanIndexForward).toBe(false);
+  });
 });
