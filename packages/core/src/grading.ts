@@ -134,7 +134,13 @@ export async function assignGraders(
     } catch (e) {
       const reasons = transactionFailureCodes(e);
       if (reasons?.[0] === "ConditionalCheckFailed") {
+        // 別の操作で同じ採点者が先に割り当てられた。その操作で状態と割り当て数も変わっているので、
+        // 読み直してから残りの採点者を割り当てる（読み直さないと、残りが割り当て数の条件で失敗する）
         skipped.push(grader);
+        const latest = await getAttemptBundle(deps, input.attemptId);
+        if (!latest) throw notFound();
+        storedStatus = latest.attempt.status;
+        assignmentCount = latest.assignments.length;
         continue;
       }
       if (reasons?.[1] === "ConditionalCheckFailed") {
