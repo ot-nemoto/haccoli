@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { App, Tags } from "aws-cdk-lib";
 import { CiStack } from "../lib/ci-stack.js";
-import { loadConfig, loadEnvName } from "../lib/config.js";
+import { loadAccount, loadConfig, loadEnvName } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 
 const app = new App();
@@ -9,7 +9,8 @@ const ctx = (key: string) => app.node.tryGetContext(key);
 const envName = loadEnvName(ctx);
 
 const env = {
-  account: process.env.CDK_DEFAULT_ACCOUNT,
+  // 認証情報のアカウント（CDK_DEFAULT_ACCOUNT）ではなく、指定したアカウントに固定する。違えば CDK が拒む
+  account: loadAccount(ctx),
   // CDK CLI が注入する既定リージョン（未設定時は us-east-1）に左右されないよう明示する
   region: process.env.HACCOLI_REGION ?? "ap-northeast-1",
 };

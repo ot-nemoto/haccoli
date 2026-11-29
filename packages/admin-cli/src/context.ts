@@ -74,7 +74,16 @@ export async function createContext(env: string): Promise<Context> {
   // CDK 側（packages/infra/bin/app.ts）と同じ解決方法にそろえる
   const region = process.env.HACCOLI_REGION ?? "ap-northeast-1";
   const cfn = new CloudFormationClient({ region });
-  const res = await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
+  const res = await cfn
+    .send(new DescribeStacksCommand({ StackName: STACK_NAME }))
+    .catch((e: unknown) => {
+      if (e instanceof Error && e.name === "ValidationError" && /does not exist/.test(e.message)) {
+        throw new Error(
+          `認証情報のアカウント（リージョン ${region}）にスタック ${STACK_NAME} がありません。AWS_PROFILE などの認証情報と HACCOLI_REGION を確かめてください`,
+        );
+      }
+      throw e;
+    });
   const outputs = readStackOutputs(res.Stacks?.[0]?.Outputs ?? [], env);
 
   const identity = await new STSClient({ region }).send(new GetCallerIdentityCommand({}));

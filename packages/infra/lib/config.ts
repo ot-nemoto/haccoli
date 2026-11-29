@@ -28,6 +28,24 @@ export function loadEnvName(get: (key: string) => unknown): EnvName {
 }
 
 /**
+ * デプロイ先の AWS アカウント ID（-c account=... または環境変数 HACCOLI_ACCOUNT_ID。必須）。
+ * スタック名が環境で変わらないため、認証情報のアカウントを取り違えると、別の環境のスタックを
+ * この環境の設定で上書きしてしまう。デプロイ先を明示させ、認証情報のアカウントと違えば
+ * CDK がデプロイを拒む（スタックの env.account に固定する）。リポジトリは公開なので ID はコードに書かない
+ */
+export function loadAccount(get: (key: string) => unknown): string {
+  const account = (
+    (get("account") as string | undefined) || process.env.HACCOLI_ACCOUNT_ID
+  )?.trim();
+  if (!account || !/^\d{12}$/.test(account)) {
+    throw new Error(
+      `デプロイ先の AWS アカウント ID（12 桁）を -c account=... または HACCOLI_ACCOUNT_ID で指定してください: ${account || "（未指定）"}`,
+    );
+  }
+  return account;
+}
+
+/**
  * 環境ごとの設定。送信元アドレスはまだ決まっていないため、
  * cdk のコンテキスト（-c fromEmail=...）または環境変数 HACCOLI_FROM_EMAIL で与える。
  * アラームの通知先も同様に -c alarmEmail=... または HACCOLI_ALARM_EMAIL で与える（コードに書かない）。

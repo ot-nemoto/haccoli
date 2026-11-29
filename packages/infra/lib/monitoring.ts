@@ -43,28 +43,12 @@ export class Monitoring extends Construct {
       displayName: "haccoli alarms",
       enforceSSL: true,
     });
-    // enforceSSL はトピックポリシーを作り、既定のポリシー（同一アカウントの発行を許可）を置き換える。
-    // CloudWatch アラームからの発行を明示的に許可する（自アカウントのアラームのみ）
-    this.topic.addToResourcePolicy(
-      new iam.PolicyStatement({
-        sid: "AllowCloudWatchAlarms",
-        principals: [new iam.ServicePrincipal("cloudwatch.amazonaws.com")],
-        actions: ["sns:Publish"],
-        resources: [this.topic.topicArn],
-        conditions: {
-          StringEquals: { "aws:SourceAccount": Stack.of(this).account },
-          ArnLike: {
-            "aws:SourceArn": `arn:${Stack.of(this).partition}:cloudwatch:${Stack.of(this).region}:${Stack.of(this).account}:alarm:haccoli-*`,
-          },
-        },
-      }),
-    );
     this.topic.addSubscription(new subscriptions.EmailSubscription(props.alarmEmail));
     const notify = new actions.SnsAction(this.topic);
 
     const alarms = [
       new cloudwatch.Alarm(this, "Api5xx", {
-        alarmName: `haccoli-api-5xx`,
+        alarmName: "haccoli-api-5xx",
         alarmDescription: "API が 5xx を返しました。候補者が受験・提出できない可能性があります",
         metric: props.httpApi.metricServerError({ period: Duration.minutes(5), statistic: "Sum" }),
         threshold: 1,
@@ -73,7 +57,7 @@ export class Monitoring extends Construct {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }),
       new cloudwatch.Alarm(this, "ApiLambdaErrors", {
-        alarmName: `haccoli-api-lambda-errors`,
+        alarmName: "haccoli-api-lambda-errors",
         alarmDescription: "API の Lambda でエラー（例外・タイムアウト）が発生しました",
         metric: props.apiFunction.metricErrors({ period: Duration.minutes(5), statistic: "Sum" }),
         threshold: 1,
@@ -82,7 +66,7 @@ export class Monitoring extends Construct {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }),
       new cloudwatch.Alarm(this, "AdminLambdaErrors", {
-        alarmName: `haccoli-admin-lambda-errors`,
+        alarmName: "haccoli-admin-lambda-errors",
         alarmDescription: "管理者 API の Lambda でエラー（例外・タイムアウト）が発生しました",
         metric: props.adminFunction.metricErrors({ period: Duration.minutes(5), statistic: "Sum" }),
         threshold: 1,
@@ -91,19 +75,35 @@ export class Monitoring extends Construct {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }),
       sesAlarm(this, "SesBounceRate", {
-        alarmName: `haccoli-ses-bounce-rate`,
+        alarmName: "haccoli-ses-bounce-rate",
         alarmDescription:
           "SES のバウンス率が上がっています（5% で審査、10% で送信停止の目安）。宛先の誤りを確認してください",
         metricName: "Reputation.BounceRate",
         threshold: SES_BOUNCE_RATE_THRESHOLD,
       }),
       sesAlarm(this, "SesComplaintRate", {
-        alarmName: `haccoli-ses-complaint-rate`,
+        alarmName: "haccoli-ses-complaint-rate",
         alarmDescription: "SES の苦情率が上がっています（0.1% で審査、0.5% で送信停止の目安）",
         metricName: "Reputation.ComplaintRate",
         threshold: SES_COMPLAINT_RATE_THRESHOLD,
       }),
     ];
+    // enforceSSL はトピックポリシーを作り、既定のポリシー（同一アカウントの発行を許可）を置き換える。
+    // CloudWatch アラームからの発行を明示的に許可する（このスタックのアラームのみ）
+    this.topic.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "AllowCloudWatchAlarms",
+        principals: [new iam.ServicePrincipal("cloudwatch.amazonaws.com")],
+        actions: ["sns:Publish"],
+        resources: [this.topic.topicArn],
+        conditions: {
+          StringEquals: { "aws:SourceAccount": Stack.of(this).account },
+          // アラーム名に環境名が付かず、共用のアカウントでは haccoli- の接頭辞だけでは狭められないため、
+          // この 5 つのアラームに限る
+          ArnEquals: { "aws:SourceArn": alarms.map((a) => a.alarmArn) },
+        },
+      }),
+    );
     for (const alarm of alarms) {
       alarm.addAlarmAction(notify);
       alarm.addOkAction(notify);

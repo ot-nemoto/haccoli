@@ -394,6 +394,8 @@ prod は dev とは別の AWS アカウントに作ります。初回に 1 回�
 
 ```bash
 npm ci
+# デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
+export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
 npm run cdk -- bootstrap aws://<PROD_ACCOUNT_ID>/ap-northeast-1   # 別のリージョンにする場合は、そのリージョンを指定し HACCOLI_REGION も設定する
 npm run cdk -- deploy Haccoli-ci -c env=prod -c ci=true
 # 出力 DeployRoleArn を控える

@@ -4,11 +4,15 @@ import { join } from "node:path";
 import { App } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadConfig, loadEnvName } from "../lib/config.js";
+import { loadAccount, loadConfig, loadEnvName } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 
 const ctx = (values: Record<string, string>) => (key: string) => values[key];
-const ENV_KEYS = ["HACCOLI_SES_VERIFIED_DOMAIN", "HACCOLI_FROM_EMAIL"] as const;
+const ENV_KEYS = [
+  "HACCOLI_SES_VERIFIED_DOMAIN",
+  "HACCOLI_FROM_EMAIL",
+  "HACCOLI_ACCOUNT_ID",
+] as const;
 let saved: Record<string, string | undefined>;
 
 beforeEach(() => {
@@ -97,5 +101,15 @@ describe("loadEnvName", () => {
     expect(loadEnvName(ctx({ env: "prod" }))).toBe("prod");
     expect(() => loadEnvName(ctx({}))).toThrow("-c env=dev または -c env=prod を指定してください");
     expect(() => loadEnvName(ctx({ env: "stg" }))).toThrow("stg");
+  });
+});
+
+describe("loadAccount", () => {
+  it("デプロイ先のアカウント ID は必須（認証情報のアカウントをそのまま使わない）", () => {
+    expect(() => loadAccount(ctx({}))).toThrow("HACCOLI_ACCOUNT_ID で指定してください");
+    expect(() => loadAccount(ctx({ account: "1234" }))).toThrow("1234");
+    expect(loadAccount(ctx({ account: "123456789012" }))).toBe("123456789012");
+    process.env.HACCOLI_ACCOUNT_ID = " 210987654321 ";
+    expect(loadAccount(ctx({}))).toBe("210987654321");
   });
 });

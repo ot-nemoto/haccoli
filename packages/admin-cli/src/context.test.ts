@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { readStackOutputs } from "./context.js";
+import { CloudFormationClient, DescribeStacksCommand } from "@aws-sdk/client-cloudformation";
+import { mockClient } from "aws-sdk-client-mock";
+import { afterEach, describe, expect, it } from "vitest";
+import { createContext, readStackOutputs } from "./context.js";
 
 const outputs = (envName: string) =>
   Object.entries({
@@ -35,5 +37,30 @@ describe("スタックの出力", () => {
   it("環境名の出力がない古いスタックでは止まる", () => {
     const old = outputs("dev").filter((o) => o.OutputKey !== "EnvName");
     expect(() => readStackOutputs(old, "dev")).toThrow("出力 EnvName がありません");
+  });
+});
+
+describe("スタックの取得", () => {
+  const cfn = mockClient(CloudFormationClient);
+  afterEach(() => cfn.reset());
+
+  it("認証情報のアカウントにスタック Haccoli がなければ、確かめる点を示して止まる", async () => {
+    cfn
+      .on(DescribeStacksCommand, { StackName: "Haccoli" })
+      .rejects(
+        Object.assign(new Error("Stack with id Haccoli does not exist"), {
+          name: "ValidationError",
+        }),
+      );
+    await expect(createContext("dev")).rejects.toThrow(
+      "認証情報のアカウント（リージョン ap-northeast-1）にスタック Haccoli がありません",
+    );
+  });
+
+  it("ほかのエラーは、そのまま返す", async () => {
+    cfn
+      .on(DescribeStacksCommand)
+      .rejects(Object.assign(new Error("expired"), { name: "ExpiredToken" }));
+    await expect(createContext("dev")).rejects.toThrow("expired");
   });
 });

@@ -21,5 +21,8 @@
     "@haccoli/core": "*",
     "@haccoli/shared": "*",
     "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0"
   }
 }

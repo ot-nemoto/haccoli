@@ -84,12 +84,14 @@ SES がサンドボックスの間は **受信者のアドレスも検証が必�
 
 ```bash
 npm ci
+# デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
+export HACCOLI_ACCOUNT_ID=<ACCOUNT_ID>
 npm run cdk -- bootstrap aws://<ACCOUNT_ID>/ap-northeast-1
 npm run cdk -- deploy Haccoli-ci -c env=dev -c ci=true
 # 出力 DeployRoleArn を控える
 ```
 
-dev と prod は別の AWS アカウントに作り、スタック名（`Haccoli` / `Haccoli-ci`）とリソース名はどちらも同じにする。デプロイ先のアカウントは認証情報で決まり、`-c env` で環境の設定（dev / prod）を選ぶ（`-c env` は必須）。
+dev と prod は別の AWS アカウントに作り、スタック名（`Haccoli` / `Haccoli-ci`）とリソース名はどちらも同じにする。デプロイ先のアカウント ID（`HACCOLI_ACCOUNT_ID` または `-c account=...`）と環境の設定（`-c env=dev|prod`）はどちらも必須で、認証情報のアカウントが `HACCOLI_ACCOUNT_ID` と違えば CDK がデプロイを拒む（取り違えて別の環境のスタックを上書きしないため）。GitHub Actions では、`AWS_ROLE_ARN` のアカウントを使う。
 
 AWS アカウントに GitHub の OIDC プロバイダが既にある場合（例: 他のシステムと共用している dev のアカウント）は
 `-c oidcProviderArn=arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付ける。
@@ -128,14 +130,14 @@ npm run admin -- -e dev candidate:list
 
 ```bash
 export HACCOLI_FROM_EMAIL=sender@example.com
-# 認証情報が dev のアカウントであることを確かめてから実行する
+export HACCOLI_ACCOUNT_ID=<DEV_ACCOUNT_ID>
 npm run deploy -- Haccoli -c env=dev
 
 # prod はアラームの通知先も必須
 export HACCOLI_ALARM_EMAIL=ops@example.com
 # 送信元をドメイン単位で認証している場合は、ドメインも必ず指定する（指定しないとアドレスの ID に切り替わる）
 export HACCOLI_SES_VERIFIED_DOMAIN=recruit.example.co.jp
-# 認証情報が prod のアカウントであることを確かめてから実行する
+export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
 npm run deploy -- Haccoli -c env=prod
 ```
 
