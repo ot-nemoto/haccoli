@@ -297,5 +297,27 @@ describe("migrateRoles", () => {
       ":role": "candidate",
     });
     expect(first?.ConditionExpression).toBe("attribute_not_exists(#rs) AND #r = :role");
+
+    // 監査ログ：実行前に STARTED を書き、終わったら件数を付けて SUCCEEDED にする（§14.4）
+    const started = ddbMock
+      .commandCalls(PutCommand)
+      .map((c) => c.args[0].input)
+      .filter((i) => i.TableName === "audit");
+    expect(started).toHaveLength(1);
+    expect(started[0]?.Item).toMatchObject({
+      action: "user.migrate-roles",
+      status: "STARTED",
+      actor: deps.actor,
+    });
+    const finished = ddbMock
+      .commandCalls(UpdateCommand)
+      .map((c) => c.args[0].input)
+      .filter((i) => i.TableName === "audit");
+    expect(finished).toHaveLength(1);
+    expect(finished[0]?.Key).toEqual({ PK: started[0]?.Item?.PK, SK: started[0]?.Item?.SK });
+    expect(finished[0]?.ExpressionAttributeValues).toMatchObject({
+      ":status": "SUCCEEDED",
+      ":detail": { migrated: 1, skipped: 2 },
+    });
   });
 });

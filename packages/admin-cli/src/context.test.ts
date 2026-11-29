@@ -1,4 +1,5 @@
 import { CloudFormationClient, DescribeStacksCommand } from "@aws-sdk/client-cloudformation";
+import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 import { mockClient } from "aws-sdk-client-mock";
 import { afterEach, describe, expect, it } from "vitest";
 import { createContext, readStackOutputs } from "./context.js";
@@ -42,7 +43,11 @@ describe("スタックの出力", () => {
 
 describe("スタックの取得", () => {
   const cfn = mockClient(CloudFormationClient);
-  afterEach(() => cfn.reset());
+  const sts = mockClient(STSClient);
+  afterEach(() => {
+    cfn.reset();
+    sts.reset();
+  });
 
   it("認証情報のアカウントにスタック Haccoli がなければ、確かめる点を示して止まる", async () => {
     cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).rejects(
@@ -60,5 +65,34 @@ describe("スタックの取得", () => {
       .on(DescribeStacksCommand)
       .rejects(Object.assign(new Error("expired"), { name: "ExpiredToken" }));
     await expect(createContext("dev")).rejects.toThrow("expired");
+  });
+
+  it("変更操作の実行者（監査ログの actor）は、CLI を実行した IAM のプリンシパル", async () => {
+    cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).resolves({
+      Stacks: [
+        {
+          StackName: "Haccoli",
+          CreationTime: new Date(),
+          StackStatus: "CREATE_COMPLETE",
+          Outputs: outputs("dev"),
+        },
+      ],
+    });
+    sts.on(GetCallerIdentityCommand).resolves({
+      Arn: "arn:aws:sts::123456789012:assumed-role/Admin/someone",
+    });
+    const ctx = await createContext("dev");
+    expect(ctx.deps.actor).toEqual({
+      type: "iam",
+      arn: "arn:aws:sts::123456789012:assumed-role/Admin/someone",
+    });
+    expect(ctx.deps.tableName).toBe("haccoli");
+    expect(ctx.deps.auditTableName).toBe("haccoli-audit");
+
+    // 実行者が分からなければ、何も操作しない
+    sts.on(GetCallerIdentityCommand).resolves({});
+    await expect(createContext("dev")).rejects.toThrow(
+      "実行者（IAM のプリンシパル）を取得できませんでした",
+    );
   });
 });

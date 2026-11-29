@@ -221,6 +221,27 @@ describe("POST /attempts/:id/start, submit", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ submittedAt: NOW, unanswered: ["q2", "q3"] });
   });
+
+  it.each(["start", "submit"])("他人の受験の %s は 404 で、書き込まない", async (action) => {
+    setup({ candidateSub: "other", status: "NOT_STARTED", startedAt: undefined });
+    ddbMock
+      .on(UpdateCommand)
+      .rejects(Object.assign(new Error("failed"), { name: "ConditionalCheckFailedException" }));
+    const res = await call(`/attempts/at1/${action}`, { method: "POST" });
+    expect(res.status).toBe(404);
+    // 他人の受験があることも明かさない
+    expect(await res.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+    // 提出は、本人の受験かを読み込んで確かめてから書く。開始は本人を条件にして更新する
+    // （モックは更新を一律に失敗させるので、条件に本人が入っていることを確かめる）
+    const updates = ddbMock.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+    if (action === "submit") expect(updates).toHaveLength(0);
+    else {
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.ConditionExpression).toContain("candidateSub = :sub");
+      expect(updates[0]?.ExpressionAttributeValues?.[":sub"]).toBe("me");
+    }
+  });
 });
 
 describe("POST /attempts/:id/answers/:qid/upload-url", () => {
