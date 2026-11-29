@@ -209,6 +209,58 @@ test.describe
       expect(asked).toContain("保存していない変更があります");
       await expect(page).toHaveURL(new RegExp(`/admin/exams/${examId}$`));
     });
+
+    test("画面を閉じる・再読み込みする前にも確かめ、取りやめれば入力が残る", async ({
+      browser,
+    }) => {
+      await using s = await openPage(browser, f.webUrl, f.admin.session, `/admin/exams/${examId}`);
+      const page = s.page;
+      const intro = page.getByLabel("冒頭説明（Markdown）");
+      await intro.fill("閉じる前の変更");
+      let kind = "";
+      page.once("dialog", (d) => {
+        kind = d.type();
+        void d.dismiss();
+      });
+      // beforeunload を実行して閉じる。取りやめたので閉じない
+      await page.close({ runBeforeUnload: true });
+      await expect.poll(() => kind).toBe("beforeunload");
+      expect(page.isClosed()).toBe(false);
+      await expect(intro).toHaveValue("閉じる前の変更");
+    });
+
+    test("同じ課題を 2 つの画面で編集すると、後から保存した側に競合を出し、再読み込みで最新にする", async ({
+      browser,
+    }) => {
+      await using first = await openPage(
+        browser,
+        f.webUrl,
+        f.admin.session,
+        `/admin/exams/${examId}`,
+      );
+      await using second = await openPage(
+        browser,
+        f.webUrl,
+        f.admin.session,
+        `/admin/exams/${examId}`,
+      );
+      const introOf = (s: typeof first) => s.page.getByLabel("冒頭説明（Markdown）");
+      await expect(introOf(second)).toBeVisible();
+
+      await introOf(first).fill("先に保存した説明");
+      await first.page.getByRole("button", { name: "下書きを保存" }).click();
+      await expect(first.page.getByRole("status")).toHaveText("下書きを保存しました。");
+
+      await introOf(second).fill("後から保存しようとした説明");
+      await second.page.getByRole("button", { name: "下書きを保存" }).click();
+      const reload = second.page.getByRole("button", {
+        name: "再読み込み（この画面の変更は失われます）",
+      });
+      await expect(reload).toBeVisible();
+      await expect(second.page.getByRole("status")).toHaveCount(0);
+      await reload.click();
+      await expect(introOf(second)).toHaveValue("先に保存した説明");
+    });
   });
 
 /**
