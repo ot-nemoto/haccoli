@@ -40,6 +40,23 @@ export async function deleteE2eExam(ctx: Context, examId: string): Promise<numbe
 /** E2E で書いた監査ログの目印（detail.e2e）。この値の記録だけを消す */
 const E2E_AUDIT_MARK = "e2e-started-audit";
 
+/** E2E で書く監査ログの記録の場所（キーと月）。書く前に決め、書いた結果が分からなくても消せるようにする */
+export interface E2eAuditRef {
+  PK: string;
+  SK: string;
+  /** 記録の月（JST の yyyymm）。画面で表示する月 */
+  month: string;
+  at: string;
+}
+
+/** putE2eStartedAudit で書く記録の場所を決める（本物の記録と同じ形の id・月） */
+export function newE2eAuditRef(now: Date = new Date()): E2eAuditRef {
+  const at = now.toISOString();
+  const month = auditMonth(now);
+  const id = `${at}#${randomUUID()}`;
+  return { PK: `AUDIT#${month}`, SK: id, month, at };
+}
+
 /**
  * E2E 専用。画面の「結果不明」（STARTED のまま残った記録）を確かめるため、dev に限り目印を付けた
  * STARTED の記録を 1 件書く。本物の操作では、記録の途中で止まったときにしかできないため。
@@ -47,38 +64,43 @@ const E2E_AUDIT_MARK = "e2e-started-audit";
  */
 export async function putE2eStartedAudit(
   ctx: Context,
+  ref: E2eAuditRef,
   targetId: string,
-): Promise<{ PK: string; SK: string }> {
+): Promise<void> {
   if (ctx.env !== "dev") throw new Error("dev 以外では書けません");
-  const at = new Date().toISOString();
-  const key = { PK: `AUDIT#${auditMonth(new Date(at))}`, SK: `${at}#${randomUUID()}` };
   await ctx.deps.ddb.send(
     new PutCommand({
       TableName: ctx.deps.auditTableName,
+      // 本物の記録（core の toItem）と同じ属性にする（一覧は id・month を読む）
       Item: {
-        ...key,
+        PK: ref.PK,
+        SK: ref.SK,
         type: "Audit",
-        action: "user.disable",
-        status: "STARTED",
+        id: ref.SK,
+        month: ref.month,
+        at: ref.at,
         actor: ctx.deps.actor,
-        at,
+        action: "user.disable",
         target: { type: "user", id: targetId },
         detail: { e2e: E2E_AUDIT_MARK },
+        status: "STARTED",
       },
       ConditionExpression: "attribute_not_exists(PK)",
     }),
   );
-  return key;
 }
 
-/** putE2eStartedAudit で書いた記録だけを消す（目印が無ければ消さない） */
-export async function deleteE2eAudit(ctx: Context, key: { PK: string; SK: string }): Promise<void> {
+/**
+ * putE2eStartedAudit で書いた記録だけを消す（目印が無ければ消さない）。
+ * 書けていなかった（記録が無い）ときは何もしない
+ */
+export async function deleteE2eAudit(ctx: Context, ref: E2eAuditRef): Promise<void> {
   if (ctx.env !== "dev") throw new Error("dev 以外では削除できません");
   await ctx.deps.ddb.send(
     new DeleteCommand({
       TableName: ctx.deps.auditTableName,
-      Key: key,
-      ConditionExpression: "detail.e2e = :mark",
+      Key: { PK: ref.PK, SK: ref.SK },
+      ConditionExpression: "attribute_not_exists(PK) OR detail.e2e = :mark",
       ExpressionAttributeValues: { ":mark": E2E_AUDIT_MARK },
     }),
   );

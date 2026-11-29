@@ -1,5 +1,10 @@
 import type { Context } from "@haccoli/admin-cli/context";
-import { deleteE2eAudit, putE2eStartedAudit } from "@haccoli/admin-cli/testing";
+import {
+  deleteE2eAudit,
+  type E2eAuditRef,
+  newE2eAuditRef,
+  putE2eStartedAudit,
+} from "@haccoli/admin-cli/testing";
 import { startAttempt, submitAttempt } from "@haccoli/core";
 import { expect, test } from "@playwright/test";
 import {
@@ -24,7 +29,7 @@ test.describe
     let candidateEmail: string;
     let f: Fixture;
     let staff: StaffFixture;
-    let audit: { PK: string; SK: string } | undefined;
+    let audit: E2eAuditRef | undefined;
 
     test.beforeAll(async () => {
       ({ ctx, candidateEmail } = await setUp());
@@ -45,6 +50,8 @@ test.describe
     });
 
     test("ダッシュボードに、採点者が未割り当ての提出が出る", async ({ browser }) => {
+      // 表は提出の古い順に 20 件まで。共有の dev に未割り当ての提出が 20 件以上残っていると、
+      // この実行の提出は表に入らない（その場合は dev の古い受験を片付ける）
       await using s = await openPage(browser, staff.webUrl, staff.admin.session, "/admin");
       const unassigned = s.page.getByRole("table", { name: "採点者が未割り当ての提出" });
       const row = unassigned.getByRole("row").filter({ hasText: f.candidate.user.name });
@@ -60,8 +67,14 @@ test.describe
       browser,
     }) => {
       // 本物の操作では、記録の途中で止まったときにしか残らないため、目印を付けた記録を書く（終了時に消す）
-      audit = await putE2eStartedAudit(ctx, f.candidate.user.sub);
+      // 書く前に場所を決めておき、書いた結果が分からなくても終了時に消せるようにする
+      audit = newE2eAuditRef();
+      await putE2eStartedAudit(ctx, audit, f.candidate.user.sub);
       await using s = await openPage(browser, staff.webUrl, staff.admin.session, "/admin/audit");
+      // 画面は開いた時点の月を出すので、月末をまたいでも書いた月を見るよう、記録の月を選ぶ
+      await s.page
+        .getByLabel("月", { exact: true })
+        .fill(`${audit.month.slice(0, 4)}-${audit.month.slice(4)}`);
       await expect(s.page.getByRole("status")).toContainText(/結果不明の記録が \d+\s*件あります/);
       const row = s.page.getByRole("row").filter({ hasText: f.candidate.user.name }).filter({
         hasText: "結果不明",
