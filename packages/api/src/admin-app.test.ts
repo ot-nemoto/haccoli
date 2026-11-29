@@ -433,6 +433,19 @@ describe("POST /api/admin/users/:sub/disable", () => {
     expect((await admin("POST", "/api/admin/users/nobody/disable")).status).toBe(404);
     expect(cognitoMock.commandCalls(AdminDisableUserCommand)).toHaveLength(0);
   });
+
+  it("最後の有効な管理者は無効化できず 409 で、DynamoDB・Cognito とも変えない", async () => {
+    // sub-a（実行者）が一覧に出ない状況：sub-b が最後の有効な管理者
+    users.set("sub-b", profile("sub-b", ["admin"]));
+    ddbMock.on(ScanCommand).resolves({ Items: [profile("sub-b", ["admin"])] });
+    const res = await admin("POST", "/api/admin/users/sub-b/disable");
+    expect(res.status).toBe(409);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+    expect(
+      ddbMock.commandCalls(UpdateCommand).filter((c) => c.args[0].input.TableName === "table"),
+    ).toHaveLength(0);
+    expect(cognitoMock.commandCalls(AdminDisableUserCommand)).toHaveLength(0);
+  });
 });
 
 describe("GET /api/admin/audit", () => {
@@ -1016,6 +1029,19 @@ describe("GET /api/admin/exams/:examId/results.csv", () => {
     });
     // 監査ログには個人情報を入れない
     expect(JSON.stringify(audit)).not.toMatch(/example\.com|氏名-sub-c/);
+  });
+
+  it("受験が上限ちょうど（1,000 件）なら出力できる", async () => {
+    withAttempt({ ...ATT, status: "SUBMITTED" });
+    ddbMock.on(ScanCommand).resolves({
+      Items: Array.from({ length: 1000 }, (_, i) => ({ ...ATT, attemptId: `a${i}` })),
+    });
+    const res = await admin("GET", "/api/admin/exams/ex/results.csv");
+    expect(res.status).toBe(200);
+    expect(auditPuts()[0]?.Item).toMatchObject({
+      action: "result.export",
+      detail: { attempts: 1000 },
+    });
   });
 
   it("大きすぎる課題は 413（CLI を案内し、出力を記録しない）", async () => {

@@ -29,6 +29,7 @@ const core = vi.hoisted(() => ({
   exportResultsCsv: vi.fn(),
   publishExam: vi.fn(),
   listAttempts: vi.fn(),
+  listExams: vi.fn(),
 }));
 vi.mock("@haccoli/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@haccoli/core")>()),
@@ -282,6 +283,24 @@ describe("コマンドと確認のつながり", () => {
       expect(exit).not.toHaveBeenCalled();
       expect(cli.createContext).not.toHaveBeenCalled();
       expect(core.publishExam).not.toHaveBeenCalled();
+    });
+
+    it("exam:list は、未公開の課題（画面で作って、まだ公開していない）を「（未公開）」と出す", async () => {
+      core.listExams.mockResolvedValue([
+        {
+          examId: "pub",
+          title: "公開済み",
+          latestVersion: 2,
+          updatedAt: "2026-11-01T00:00:00.000Z",
+        },
+        { examId: "draft", title: "未公開", updatedAt: "2026-11-02T00:00:00.000Z" },
+      ]);
+      const table = vi.mocked(console.table);
+      await run(() => table.mock.calls.length > 0, "-e", "dev", "exam:list");
+      expect(table.mock.calls[0]?.[0]).toEqual([
+        expect.objectContaining({ examId: "pub", latestVersion: 2 }),
+        expect.objectContaining({ examId: "draft", latestVersion: "（未公開）" }),
+      ]);
     });
 
     it("attempt:list --status の不正な値は、スタックに接続せずに止まる", async () => {
