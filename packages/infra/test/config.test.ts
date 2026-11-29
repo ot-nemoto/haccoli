@@ -1,11 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { App } from "aws-cdk-lib";
-import { Template } from "aws-cdk-lib/assertions";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadAccount, loadConfig, loadEnvName } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
+import { synthTemplate } from "./synth.js";
 
 const ctx = (values: Record<string, string>) => (key: string) => values[key];
 const ENV_KEYS = [
@@ -72,19 +68,15 @@ describe("loadConfig（sesVerifiedDomain）", () => {
 
 describe("Cognito の送信元（SES の ID）", () => {
   function sourceArn(values: Record<string, string>) {
-    const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
-    writeFileSync(join(distDir, "index.html"), "<!doctype html>");
-    try {
-      const stack = new HaccoliStack(new App(), "Haccoli", {
-        env: { account: "123456789012", region: "ap-northeast-1" },
-        webDistDir: distDir,
-        config: loadConfig(ctx(values)),
-      });
-      const pools = Template.fromStack(stack).findResources("AWS::Cognito::UserPool");
-      return JSON.stringify(Object.values(pools)[0]?.Properties.EmailConfiguration.SourceArn);
-    } finally {
-      rmSync(distDir, { recursive: true, force: true });
-    }
+    const pools = synthTemplate(
+      (app, webDistDir) =>
+        new HaccoliStack(app, "Haccoli", {
+          env: { account: "123456789012", region: "ap-northeast-1" },
+          webDistDir,
+          config: loadConfig(ctx(values)),
+        }),
+    ).findResources("AWS::Cognito::UserPool");
+    return JSON.stringify(Object.values(pools)[0]?.Properties.EmailConfiguration.SourceArn);
   }
 
   it("ドメインを指定するとドメインの ID、指定しなければアドレスの ID を使う", () => {

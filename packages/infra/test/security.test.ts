@@ -1,12 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { App, RemovalPolicy } from "aws-cdk-lib";
-import { Match, Template } from "aws-cdk-lib/assertions";
+import { RemovalPolicy } from "aws-cdk-lib";
+import { Match, type Template } from "aws-cdk-lib/assertions";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CiStack } from "../lib/ci-stack.js";
 import { loadConfig } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
+import { synthTemplate } from "./synth.js";
 
 /**
  * セキュリティ・データ保全に関わる設定（docs/design.md §4.2・§6.2・§10）。
@@ -22,20 +20,16 @@ const ENV_KEYS = [
   "HACCOLI_SES_VERIFIED_DOMAIN",
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-const tempDirs: string[] = [];
 
 function synth(envName: "dev" | "prod"): Template {
-  const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
-  tempDirs.push(distDir);
-  writeFileSync(join(distDir, "index.html"), "<!doctype html>");
   const ctx: Record<string, string> = {
     env: envName,
     fromEmail: "no-reply@example.com",
     alarmEmail: "ops@example.com",
   };
   const config = loadConfig((key) => ctx[key]);
-  return Template.fromStack(
-    new HaccoliStack(new App(), "Haccoli", { env, webDistDir: distDir, config }),
+  return synthTemplate(
+    (app, webDistDir) => new HaccoliStack(app, "Haccoli", { env, webDistDir, config }),
   );
 }
 
@@ -51,7 +45,6 @@ afterAll(() => {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
 const resourcesOf = (t: Template, type: string) => Object.values(t.findResources(type));
@@ -253,13 +246,14 @@ describe("提出ファイルの CORS（docs/design.md §6.2）", () => {
 
 describe("CI のデプロイ用ロール", () => {
   const ci = (envName: "dev" | "prod") =>
-    Template.fromStack(
-      new CiStack(new App(), "Haccoli-ci", {
-        env,
-        envName,
-        subjectPrefixes: ["repo:owner/repo", "repo:owner@1/repo@2"],
-        existingOidcProviderArn: `arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com`,
-      }),
+    synthTemplate(
+      (app) =>
+        new CiStack(app, "Haccoli-ci", {
+          env,
+          envName,
+          subjectPrefixes: ["repo:owner/repo", "repo:owner@1/repo@2"],
+          existingOidcProviderArn: `arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com`,
+        }),
     );
 
   it("権限は CDK のブートストラップのロールへの AssumeRole だけ（管理ポリシーもなし）", () => {
