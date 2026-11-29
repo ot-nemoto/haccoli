@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App, RemovalPolicy } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CiStack } from "../lib/ci-stack.js";
 import { loadConfig } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
@@ -15,8 +15,18 @@ import { HaccoliStack } from "../lib/haccoli-stack.js";
 const ACCOUNT = "123456789012";
 const env = { account: ACCOUNT, region: "ap-northeast-1" };
 
+// loadConfig は環境変数も読む。デプロイ用に export したままでも結果が変わらないよう、外して実行する
+const ENV_KEYS = [
+  "HACCOLI_FROM_EMAIL",
+  "HACCOLI_ALARM_EMAIL",
+  "HACCOLI_SES_VERIFIED_DOMAIN",
+] as const;
+const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+const tempDirs: string[] = [];
+
 function synth(envName: "dev" | "prod"): Template {
   const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
+  tempDirs.push(distDir);
   writeFileSync(join(distDir, "index.html"), "<!doctype html>");
   const ctx: Record<string, string> = {
     env: envName,
@@ -32,12 +42,25 @@ function synth(envName: "dev" | "prod"): Template {
 let dev: Template;
 let prod: Template;
 beforeAll(() => {
+  for (const k of ENV_KEYS) delete process.env[k];
   dev = synth("dev");
   prod = synth("prod");
 }, 120_000);
+afterAll(() => {
+  for (const k of ENV_KEYS) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
 
 const resourcesOf = (t: Template, type: string) => Object.values(t.findResources(type));
-const tablesOf = (t: Template) => resourcesOf(t, "AWS::DynamoDB::GlobalTable");
+/** 業務データと監査ログの 2 つ（型が変わって見つからなくなったら、確かめずに通らないよう落とす） */
+const tablesOf = (t: Template) => {
+  const tables = resourcesOf(t, "AWS::DynamoDB::GlobalTable");
+  expect(tables).toHaveLength(2);
+  return tables;
+};
 const submissionsBucketOf = (t: Template) => {
   const [bucket] = resourcesOf(t, "AWS::S3::Bucket").filter(
     (b) => b.Properties.BucketName === `haccoli-submissions-${ACCOUNT}`,
@@ -268,6 +291,9 @@ describe("CI のデプロイ用ロール", () => {
     expect(statements[0]).toMatchObject({
       Action: "sts:AssumeRoleWithWebIdentity",
       Effect: "Allow",
+      Principal: {
+        Federated: `arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com`,
+      },
       Condition: {
         StringEquals: {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
