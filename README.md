@@ -59,8 +59,8 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 | `develop` | dev        | push で自動デプロイ                                 |
 | `main`    | prod       | push で自動デプロイ（Environment の承認設定を推奨） |
 
-- `.github/workflows/deploy.yml`: lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能
-- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`
+- `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも main からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
+- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Haccoli`・`Haccoli-ci` を dev・prod の両方の設定で）
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
 
