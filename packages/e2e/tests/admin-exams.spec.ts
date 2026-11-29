@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Context } from "@haccoli/admin-cli/context";
 import { deleteE2eExam } from "@haccoli/admin-cli/testing";
-import { getExamVersion, publishExam, type UserProfile } from "@haccoli/core";
+import { getExamVersion, parseExamDefinition, publishExam, type UserProfile } from "@haccoli/core";
 import { expect, test } from "@playwright/test";
 import {
   openPage,
@@ -209,3 +209,55 @@ test.describe
       await expect(page).toHaveURL(new RegExp(`/admin/exams/${examId}$`));
     });
   });
+
+/**
+ * 下書きを初めて保存するときの版の保護（docs/design.md §14.5 の startedFrom）。画面は編集を始めた版を送り、
+ * サーバーはそれを下書きの元にする。送らないと、画面を開いた後に CLI で入った版を元にしたことになり、
+ * 画面の内容でその版を上書きして公開できてしまう
+ */
+test.describe("管理画面の課題（下書きの版の保護）", () => {
+  let ctx: Context;
+  let f: StaffFixture;
+  const examId = `e2e-exam-${Date.now()}-${randomBytes(3).toString("hex")}`;
+  const definition = (title: string) =>
+    parseExamDefinition({
+      examId,
+      title,
+      intro: "",
+      questions: [{ qid: "q1", type: "text", body: "本文" }],
+    });
+
+  test.beforeAll(async () => {
+    ({ ctx } = await setUp());
+    f = await prepareStaff(ctx);
+    // 公開済みで、下書きのない課題（CLI の exam:publish と同じ処理）
+    await publishExam(ctx.deps, definition("E2E 版の保護 v1"));
+  });
+
+  test.afterAll(async () => {
+    if (!ctx) return;
+    const r = await Promise.allSettled([tearDownStaff(ctx), deleteE2eExam(ctx, examId)]);
+    const failed = r.find((x) => x.status === "rejected");
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+  });
+
+  test("画面を開いた後に CLI で新しい版が入ったら、初めて保存した下書きは開いた版を元にし、公開できない", async ({
+    browser,
+  }) => {
+    await using s = await openPage(browser, f.webUrl, f.admin.session, `/admin/exams/${examId}`);
+    const page = s.page;
+    await expect(page.getByLabel("題名", { exact: true })).toHaveValue("E2E 版の保護 v1");
+
+    // 画面で編集している間に、スーパー管理者が CLI で v2 を投入する
+    await publishExam(ctx.deps, definition("E2E 版の保護 v2"));
+
+    await page.getByLabel("冒頭説明（Markdown）").fill("画面での編集");
+    await page.getByRole("button", { name: "下書きを保存" }).click();
+    await expect(page.getByRole("status")).toContainText("下書きを保存しました");
+    const warning = page.getByRole("alert").filter({ hasText: "このままでは公開できません" });
+    await expect(warning).toContainText("v1 を元にしていますが、その後に v2 が公開されました");
+    await expect(page.getByRole("button", { name: "公開する" })).toBeDisabled();
+    // 版は v2 のまま（画面の内容で上書きしていない）
+    expect((await getExamVersion(ctx.deps, examId, 3))?.title).toBeUndefined();
+  });
+});
