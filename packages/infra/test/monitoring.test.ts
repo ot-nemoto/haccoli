@@ -1,22 +1,20 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { App, RemovalPolicy } from "aws-cdk-lib";
-import { Match, Template } from "aws-cdk-lib/assertions";
+import { RemovalPolicy } from "aws-cdk-lib";
+import { Match, type Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type EnvConfig, loadConfig } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 import { SES_BOUNCE_RATE_THRESHOLD, SES_COMPLAINT_RATE_THRESHOLD } from "../lib/monitoring.js";
+import { synthTemplate } from "./synth.js";
 
 function synth(config: EnvConfig): Template {
-  const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
-  writeFileSync(join(distDir, "index.html"), "<!doctype html>");
-  const stack = new HaccoliStack(new App(), "Haccoli", {
-    env: { account: "123456789012", region: "ap-northeast-1" },
-    webDistDir: distDir,
-    config,
-  });
-  return Template.fromStack(stack);
+  return synthTemplate(
+    (app, webDistDir) =>
+      new HaccoliStack(app, "Haccoli", {
+        env: { account: "123456789012", region: "ap-northeast-1" },
+        webDistDir,
+        config,
+      }),
+  );
 }
 
 const base = { fromEmail: "ci@example.com", fromName: "test" };

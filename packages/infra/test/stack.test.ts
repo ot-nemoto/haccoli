@@ -1,30 +1,27 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { App, aws_cloudfront as cloudfront, RemovalPolicy } from "aws-cdk-lib";
-import { Match, Template } from "aws-cdk-lib/assertions";
+import { aws_cloudfront as cloudfront, RemovalPolicy } from "aws-cdk-lib";
+import { Match, type Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CiStack } from "../lib/ci-stack.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 import { SPA_REWRITE } from "../lib/web.js";
+import { synthTemplate } from "./synth.js";
 
 let template: Template;
 
 beforeAll(() => {
-  const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
-  writeFileSync(join(distDir, "index.html"), "<!doctype html>");
-  const app = new App();
-  const stack = new HaccoliStack(app, "Haccoli", {
-    env: { account: "123456789012", region: "ap-northeast-1" },
-    webDistDir: distDir,
-    config: {
-      envName: "dev",
-      fromEmail: "ci@example.com",
-      fromName: "test",
-      removalPolicy: RemovalPolicy.DESTROY,
-    },
-  });
-  template = Template.fromStack(stack);
+  template = synthTemplate(
+    (app, webDistDir) =>
+      new HaccoliStack(app, "Haccoli", {
+        env: { account: "123456789012", region: "ap-northeast-1" },
+        webDistDir,
+        config: {
+          envName: "dev",
+          fromEmail: "ci@example.com",
+          fromName: "test",
+          removalPolicy: RemovalPolicy.DESTROY,
+        },
+      }),
+  );
 }, 60_000);
 
 describe("Cognito", () => {
@@ -348,14 +345,15 @@ describe("名前", () => {
   });
 
   it("CI のデプロイ用ロールも、名前に環境名を付けず、信頼は GitHub の Environment ごとに分ける", () => {
-    const ci = Template.fromStack(
-      new CiStack(new App(), "Haccoli-ci", {
-        env: { account: "123456789012", region: "ap-northeast-1" },
-        envName: "dev",
-        subjectPrefixes: ["repo:owner/repo"],
-        existingOidcProviderArn:
-          "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com",
-      }),
+    const ci = synthTemplate(
+      (app) =>
+        new CiStack(app, "Haccoli-ci", {
+          env: { account: "123456789012", region: "ap-northeast-1" },
+          envName: "dev",
+          subjectPrefixes: ["repo:owner/repo"],
+          existingOidcProviderArn:
+            "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com",
+        }),
     );
     ci.hasResourceProperties("AWS::IAM::Role", {
       RoleName: "haccoli-github-deploy",
