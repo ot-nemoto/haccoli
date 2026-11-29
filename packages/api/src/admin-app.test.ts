@@ -259,6 +259,43 @@ describe("GET /api/admin/users", () => {
     expect((await admin("GET", "/api/admin/users?limit=500")).status).toBe(400);
     expect((await admin("GET", "/api/admin/users?cursor=xxx")).status).toBe(400);
   });
+
+  const cursorOf = (key: Record<string, string>) =>
+    Buffer.from(JSON.stringify(key)).toString("base64url");
+
+  it("既定は 50 件。51 件目があれば次のカーソルを返し、そのカーソルで続きから読む", async () => {
+    const items = Array.from({ length: 51 }, (_, i) => profile(`sub-${i}`, ["candidate"]));
+    ddbMock.on(ScanCommand).resolves({ Items: items });
+    const res = await admin("GET", "/api/admin/users");
+    const body = (await res.json()) as { items: unknown[]; cursor?: string };
+    expect(body.items).toHaveLength(50);
+    expect(body.cursor).toBe(cursorOf({ PK: "USER#sub-49", SK: "PROFILE" }));
+
+    ddbMock.resetHistory();
+    ddbMock.on(ScanCommand).resolves({ Items: [] });
+    expect((await admin("GET", `/api/admin/users?cursor=${body.cursor}`)).status).toBe(200);
+    expect(ddbMock.commandCalls(ScanCommand)[0]?.args[0].input.ExclusiveStartKey).toEqual({
+      PK: "USER#sub-49",
+      SK: "PROFILE",
+    });
+  });
+
+  it("件数は 100 まで指定できる", async () => {
+    ddbMock.on(ScanCommand).resolves({ Items: [] });
+    expect((await admin("GET", "/api/admin/users?limit=100")).status).toBe(200);
+    expect((await admin("GET", "/api/admin/users?limit=101")).status).toBe(400);
+    expect((await admin("GET", "/api/admin/users?limit=0")).status).toBe(400);
+  });
+
+  it("形は正しいが、利用者以外のアイテムを指すカーソルは 400 で、読まない", async () => {
+    for (const key of [
+      { PK: "ATTEMPT#att-1", SK: "META" },
+      { PK: "USER#sub-a", SK: "OTHER" },
+    ]) {
+      expect((await admin("GET", `/api/admin/users?cursor=${cursorOf(key)}`)).status).toBe(400);
+    }
+    expect(ddbMock.commandCalls(ScanCommand)).toHaveLength(0);
+  });
 });
 
 describe("POST /api/admin/users", () => {
@@ -422,6 +459,31 @@ describe("GET /api/admin/audit", () => {
     expect((await admin("GET", "/api/admin/audit?month=202610")).status).toBe(400);
     expect((await admin("GET", "/api/admin/audit?month=2026-13")).status).toBe(400);
     expect((await admin("GET", "/api/admin/audit?action=user.delete")).status).toBe(400);
+  });
+
+  it("件数・カーソルの不正な値と、別の月を指すカーソルは 400 で、読まない", async () => {
+    const cursor = (key: Record<string, string>) =>
+      Buffer.from(JSON.stringify(key)).toString("base64url");
+    expect((await admin("GET", "/api/admin/audit?limit=0")).status).toBe(400);
+    expect((await admin("GET", "/api/admin/audit?limit=101")).status).toBe(400);
+    expect((await admin("GET", "/api/admin/audit?cursor=xxx")).status).toBe(400);
+    // 2026-10 の一覧に、2026-11 の監査ログのキーのカーソルを渡す
+    const other = cursor({ PK: "AUDIT#202611", SK: "2026-11-01T00:00:00.000Z#x" });
+    expect((await admin("GET", `/api/admin/audit?month=2026-10&cursor=${other}`)).status).toBe(400);
+    expect(
+      ddbMock.commandCalls(QueryCommand).filter((c) => c.args[0].input.TableName === "audit"),
+    ).toHaveLength(0);
+  });
+
+  it("同じ月のカーソルなら、続きから読む", async () => {
+    ddbMock.on(QueryCommand, { TableName: "audit" }).resolves({ Items: [] });
+    const key = { PK: "AUDIT#202610", SK: "2026-10-01T00:00:00.000Z#x" };
+    const cursor = Buffer.from(JSON.stringify(key)).toString("base64url");
+    expect((await admin("GET", `/api/admin/audit?month=2026-10&cursor=${cursor}`)).status).toBe(
+      200,
+    );
+    const q = ddbMock.commandCalls(QueryCommand).find((c) => c.args[0].input.TableName === "audit");
+    expect(q?.args[0].input.ExclusiveStartKey).toEqual(key);
   });
 });
 
