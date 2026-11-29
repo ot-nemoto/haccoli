@@ -124,6 +124,11 @@ describe("assignGraders", () => {
       status: "ASSIGNED",
     });
     expect(JSON.stringify(items?.[0]?.Put?.Item)).not.toContain("@");
+    // 読んだ後に状態や割り当て数が変わっていたら書かない（同時実行の検出）
+    expect(items?.[0]?.Put?.ConditionExpression).toBe("attribute_not_exists(PK)");
+    expect(items?.[1]?.Update?.ConditionExpression).toBe(
+      "#s = :cur AND (attribute_not_exists(assignmentCount) OR assignmentCount = :prev)",
+    );
     expect(items?.[1]?.Update?.ExpressionAttributeValues).toEqual({
       ":cur": "SUBMITTED",
       ":prev": 0,
@@ -183,6 +188,28 @@ describe("assignGraders", () => {
       ":prev": 2,
       ":count": 3,
     });
+  });
+
+  it("書き込み時に、同じ採点者が別の操作で割り当て済みなら skipped", async () => {
+    withBundle();
+    withGrader();
+    ddbMock
+      .on(TransactWriteCommand)
+      .rejects(txCanceled(["ConditionalCheckFailed", "None", "None"]));
+    const res = await assignGraders(deps, { attemptId: "at1", graderEmails: ["g1@example.com"] });
+    expect(res.assigned).toEqual([]);
+    expect(res.skipped.map((g) => g.sub)).toEqual(["g1"]);
+  });
+
+  it("書き込み時に受験の状態・割り当て数が変わっていたら StateError", async () => {
+    withBundle();
+    withGrader();
+    ddbMock
+      .on(TransactWriteCommand)
+      .rejects(txCanceled(["None", "ConditionalCheckFailed", "None"]));
+    await expect(
+      assignGraders(deps, { attemptId: "at1", graderEmails: ["g1@example.com"] }),
+    ).rejects.toMatchObject({ reason: "INVALID" });
   });
 
   it("割り当て済みの採点者は skipped", async () => {
@@ -292,7 +319,32 @@ describe("saveGrade", () => {
       overallComment: "全体",
       version: 1,
     });
-    expect(items?.[2]?.Update?.ExpressionAttributeValues).toMatchObject({ ":grading": "GRADING" });
+    expect(items?.[1]?.Put?.ConditionExpression).toBe("attribute_not_exists(PK)");
+    // 提出済み・採点中の受験だけを採点できる（取消・期限切れなどには書かない）
+    expect(items?.[2]?.Update?.ConditionExpression).toBe("#s IN (:submitted, :grading)");
+    expect(items?.[2]?.Update?.ExpressionAttributeValues).toMatchObject({
+      ":submitted": "SUBMITTED",
+      ":grading": "GRADING",
+    });
+  });
+
+  it("2 回目以降は読み込んだ版を条件にする", async () => {
+    withBundle({ status: "GRADING" }, [assignment("g1", "DRAFT"), grade("g1")]);
+    ddbMock.on(TransactWriteCommand).resolves({});
+    await expect(save(1)).resolves.toEqual({ version: 2, updatedAt: NOW });
+    const items = ddbMock.commandCalls(TransactWriteCommand)[0]?.args[0].input.TransactItems;
+    expect(items?.[1]?.Put?.ConditionExpression).toBe("version = :expected");
+    expect(items?.[1]?.Put?.ExpressionAttributeValues).toEqual({ ":expected": 1 });
+  });
+
+  it("書き込み時に受験の状態が変わっていたら StateError", async () => {
+    withBundle({}, [assignment("g1")]);
+    ddbMock
+      .on(TransactWriteCommand)
+      .rejects(txCanceled(["None", "None", "ConditionalCheckFailed"]));
+    const err = await save().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StateError);
+    expect(err).toMatchObject({ reason: "INVALID" });
   });
 
   it("確定済みは書き込まずに拒否する", async () => {
@@ -333,10 +385,15 @@ describe("finalizeGrade", () => {
     const res = await finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 });
     expect(res.attemptStatus).toBe("GRADED");
     const tx = ddbMock.commandCalls(TransactWriteCommand)[0]?.args[0].input.TransactItems;
+    expect(tx?.[0]?.Update?.ConditionExpression).toBe("attribute_exists(PK) AND #s <> :done");
+    expect(tx?.[1]?.Update?.ConditionExpression).toBe("version = :expected");
     expect(tx?.[1]?.Update?.ExpressionAttributeValues).toMatchObject({ ":expected": 1 });
-    expect(
-      ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input.ExpressionAttributeValues,
-    ).toMatchObject({
+    // 読み込んだ後に採点者が追加されていたら GRADED にしない
+    const update = ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input;
+    expect(update?.ConditionExpression).toBe(
+      "#s = :grading AND (attribute_not_exists(assignmentCount) OR assignmentCount = :count)",
+    );
+    expect(update?.ExpressionAttributeValues).toMatchObject({
       ":graded": "GRADED",
       ":grading": "GRADING",
       ":count": 1,
@@ -373,6 +430,16 @@ describe("finalizeGrade", () => {
     });
     const res = await finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 });
     expect(res.attemptStatus).toBe("GRADING");
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
+  });
+
+  it("画面で見ていた版から変わっていたら VersionConflictError、書き込み時に確定済みなら ALREADY_FINALIZED", async () => {
+    const finalize = () => finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 });
+    withBundle({ status: "GRADING" }, [assignment("g1", "DRAFT"), grade("g1")]);
+    ddbMock.on(TransactWriteCommand).rejects(txCanceled(["None", "ConditionalCheckFailed"]));
+    await expect(finalize()).rejects.toBeInstanceOf(VersionConflictError);
+    ddbMock.on(TransactWriteCommand).rejects(txCanceled(["ConditionalCheckFailed", "None"]));
+    await expect(finalize()).rejects.toMatchObject({ reason: "ALREADY_FINALIZED" });
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
   });
 

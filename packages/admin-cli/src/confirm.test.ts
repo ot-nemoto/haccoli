@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Context } from "./context.js";
+
+/**
+ * CLI の確認（docs/runbook.md 1 章）。prod の変更操作は確認し、取り返しのつかない操作（user:purge）は
+ * dev でも確認する。-y で省略できる。確認で yes 以外を答えたら、何もしないで止まる
+ */
+const io = vi.hoisted(() => ({ answer: "", question: vi.fn(), close: vi.fn() }));
+vi.mock("node:readline/promises", () => ({
+  createInterface: () => ({
+    question: io.question.mockImplementation(async () => io.answer),
+    close: io.close,
+  }),
+}));
+
+// コマンドのテスト用。core の変更処理と、スタックの読み込みを差し替える
+const core = vi.hoisted(() => ({
+  planPurge: vi.fn(),
+  executePurge: vi.fn(),
+  disableUser: vi.fn(),
+  registerUser: vi.fn(),
+}));
+vi.mock("@haccoli/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@haccoli/core")>()),
+  ...core,
+}));
+vi.mock("./context.js", () => ({
+  createContext: async (env: string) => ({
+    env,
+    region: "ap-northeast-1",
+    outputs: { SubmissionsBucket: "b", WebUrl: "https://example.cloudfront.net" },
+    deps: {},
+    s3: {},
+  }),
+}));
+
+const { confirmAlways, confirmIfProd } = await import("./confirm.js");
+const ctx = (env: "dev" | "prod") => ({ env }) as Context;
+
+beforeEach(() => {
+  io.answer = "";
+  io.question.mockClear();
+  io.close.mockClear();
+});
+
+describe("confirmIfProd（prod の変更操作）", () => {
+  it("dev では聞かない", async () => {
+    await confirmIfProd(ctx("dev"), "登録します。", false);
+    expect(io.question).not.toHaveBeenCalled();
+  });
+
+  it("prod でも -y なら聞かない", async () => {
+    await confirmIfProd(ctx("prod"), "登録します。", true);
+    expect(io.question).not.toHaveBeenCalled();
+  });
+
+  it.each(["yes", " YES "])("prod で %j と答えたら続ける", async (answer) => {
+    io.answer = answer;
+    await confirmIfProd(ctx("prod"), "登録します。", false);
+    expect(io.question).toHaveBeenCalledWith("[prod] 登録します。 よろしいですか？ (yes/no): ");
+    expect(io.close).toHaveBeenCalled();
+  });
+
+  it.each(["no", "", "y"])("prod で %j と答えたら中止する", async (answer) => {
+    io.answer = answer;
+    await expect(confirmIfProd(ctx("prod"), "登録します。", false)).rejects.toThrow("中止しました");
+    expect(io.close).toHaveBeenCalled();
+  });
+});
+
+describe("confirmAlways（取り返しのつかない操作）", () => {
+  it("dev でも聞き、yes 以外なら中止する", async () => {
+    io.answer = "no";
+    await expect(confirmAlways(ctx("dev"), "削除します。", false)).rejects.toThrow("中止しました");
+    expect(io.question).toHaveBeenCalledWith("[dev] 削除します。 よろしいですか？ (yes/no): ");
+  });
+
+  it("yes なら続け、-y なら聞かない", async () => {
+    io.answer = "yes";
+    await confirmAlways(ctx("dev"), "削除します。", false);
+    expect(io.question).toHaveBeenCalledWith("[dev] 削除します。 よろしいですか？ (yes/no): ");
+    io.question.mockClear();
+    await confirmAlways(ctx("prod"), "削除します。", true);
+    expect(io.question).not.toHaveBeenCalled();
+  });
+});
+
+describe("コマンドと確認のつながり", () => {
+  let exit: ReturnType<typeof vi.spyOn>;
+  let error: ReturnType<typeof vi.spyOn>;
+  const argv = process.argv;
+  beforeEach(() => {
+    vi.resetModules();
+    for (const f of Object.values(core)) f.mockReset();
+    core.planPurge.mockResolvedValue({
+      user: { sub: "s", name: "候補", email: "c@example.com" },
+      attempts: [],
+    });
+    core.disableUser.mockResolvedValue({ name: "候補", email: "c@example.com" });
+    core.registerUser.mockResolvedValue({ sub: "s", name: "候補", email: "c@example.com" });
+    exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "table").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    process.argv = argv;
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * main.ts は読み込むと process.argv を解釈して実行する。失敗すると process.exit(1) を呼ぶ。
+   * 成功時の終わりは until で判定する
+   */
+  async function run(until: () => boolean, ...args: string[]) {
+    process.argv = ["node", "haccoli-admin", ...args];
+    await import("./main.js");
+    await vi.waitFor(() => {
+      if (exit.mock.calls.length === 0 && !until()) throw new Error("実行中");
+    });
+  }
+
+  const purged = () => core.executePurge.mock.calls.length > 0;
+
+  it("user:purge は dev でも確認し、no なら削除しない", async () => {
+    io.answer = "no";
+    await run(() => false, "-e", "dev", "user:purge", "--email", "c@example.com");
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(io.question).toHaveBeenCalledWith(
+      "[dev] 上記を削除します。元に戻せません。 よろしいですか？ (yes/no): ",
+    );
+    expect(error).toHaveBeenCalledWith("エラー: 中止しました");
+    expect(core.executePurge).not.toHaveBeenCalled();
+  });
+
+  it("user:purge は yes と答えてから削除する", async () => {
+    io.answer = "yes";
+    await run(purged, "-e", "dev", "user:purge", "--email", "c@example.com");
+    expect(io.question.mock.invocationCallOrder[0]).toBeLessThan(
+      core.executePurge.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("user:purge でも -y なら聞かずに削除する", async () => {
+    await run(purged, "-e", "dev", "-y", "user:purge", "--email", "c@example.com");
+    expect(io.question).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["candidate:disable", ["--email", "c@example.com"], core.disableUser],
+    ["candidate:add", ["--email", "c@example.com", "--name", "候補"], core.registerUser],
+  ])("prod の %s は確認し、no なら変更しない", async (command, opts, fn) => {
+    io.answer = "no";
+    await run(() => false, "-e", "prod", command, ...opts);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(io.question).toHaveBeenCalled();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("dev の candidate:disable は聞かずに変更する", async () => {
+    await run(
+      () => core.disableUser.mock.calls.length > 0,
+      "-e",
+      "dev",
+      "candidate:disable",
+      "--email",
+      "c@example.com",
+    );
+    expect(io.question).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+});
