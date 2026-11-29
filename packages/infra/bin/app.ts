@@ -17,7 +17,7 @@ const env = {
 let stack: HaccoliStack | CiStack;
 if (ctx("ci") === "true" || ctx("ci") === true) {
   // GitHub Actions 用デプロイロール（-c ci=true のときのみ。初回に管理者が手動デプロイ）
-  stack = new CiStack(app, `Haccoli-ci-${envName}`, {
+  stack = new CiStack(app, "Haccoli-ci", {
     env,
     envName,
     // 従来形式と immutable subject 形式（リポジトリ設定で有効）の両方を許可する
@@ -30,7 +30,7 @@ if (ctx("ci") === "true" || ctx("ci") === true) {
   });
 } else {
   const config = loadConfig(ctx);
-  stack = new HaccoliStack(app, `Haccoli-${config.envName}`, {
+  stack = new HaccoliStack(app, "Haccoli", {
     env,
     config,
     webDistDir: fileURLToPath(new URL("../../web/dist", import.meta.url)),

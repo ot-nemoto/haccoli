@@ -75,7 +75,7 @@ jobs:
 
       - name: CDK deploy
         run: >-
-          npm run cdk -- deploy "Haccoli-$ENV_NAME"
+          npm run cdk -- deploy Haccoli
           -c env="$ENV_NAME"
           --require-approval never
           --outputs-file cdk-outputs.json
@@ -84,10 +84,10 @@ jobs:
         name: Show outputs
         working-directory: packages/infra
         run: |
-          url=$(jq -r --arg s "Haccoli-$ENV_NAME" '.[$s].WebUrl' cdk-outputs.json)
+          url=$(jq -r '.Haccoli.WebUrl' cdk-outputs.json)
           echo "web_url=$url" >> "$GITHUB_OUTPUT"
           {
-            echo "### Haccoli-$ENV_NAME"
+            echo "### Haccoli（$ENV_NAME）"
             echo ""
             echo "| | URL |"
             echo "|---|---|"

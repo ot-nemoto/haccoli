@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { App, aws_cloudfront as cloudfront, RemovalPolicy } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
+import { CiStack } from "../lib/ci-stack.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 import { SPA_REWRITE } from "../lib/web.js";
 
@@ -13,7 +14,7 @@ beforeAll(() => {
   const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
   writeFileSync(join(distDir, "index.html"), "<!doctype html>");
   const app = new App();
-  const stack = new HaccoliStack(app, "Haccoli-test", {
+  const stack = new HaccoliStack(app, "Haccoli", {
     env: { account: "123456789012", region: "ap-northeast-1" },
     webDistDir: distDir,
     config: {
@@ -81,7 +82,7 @@ describe("SPA 書き換え関数", () => {
 describe("DynamoDB", () => {
   it("監査ログは業務データと別のテーブルで、PITR を有効にする（docs/design.md §14.4）", () => {
     template.hasResourceProperties("AWS::DynamoDB::GlobalTable", {
-      TableName: "haccoli-dev-audit",
+      TableName: "haccoli-audit",
       KeySchema: [
         { AttributeName: "PK", KeyType: "HASH" },
         { AttributeName: "SK", KeyType: "RANGE" },
@@ -249,7 +250,7 @@ describe("API", () => {
 describe("提出ファイル（S3）", () => {
   it("非公開・暗号化・バージョニング・SSL 必須で、CORS は CloudFront（と dev のローカル）からの POST のみ", () => {
     template.hasResourceProperties("AWS::S3::Bucket", {
-      BucketName: "haccoli-dev-submissions-123456789012",
+      BucketName: "haccoli-submissions-123456789012",
       PublicAccessBlockConfiguration: {
         BlockPublicAcls: true,
         BlockPublicPolicy: true,
@@ -287,7 +288,7 @@ describe("提出ファイル（S3）", () => {
       "s3:PutObject",
     ]);
     expect(JSON.stringify(s3[0]?.Resource)).toContain(
-      ":s3:::haccoli-dev-submissions-123456789012/attempts/*",
+      ":s3:::haccoli-submissions-123456789012/attempts/*",
     );
   });
 
@@ -297,7 +298,7 @@ describe("提出ファイル（S3）", () => {
         SecurityHeadersConfig: Match.objectLike({
           ContentSecurityPolicy: {
             ContentSecurityPolicy: Match.stringLikeRegexp(
-              "connect-src 'self' .*https://haccoli-dev-submissions-123456789012\\.s3\\.ap-northeast-1\\.amazonaws\\.com",
+              "connect-src 'self' .*https://haccoli-submissions-123456789012\\.s3\\.ap-northeast-1\\.amazonaws\\.com",
             ),
             Override: true,
           },
@@ -334,5 +335,41 @@ describe("期限処理", () => {
     const timeouts = Object.entries(fns).map(([id, f]) => [id, f.Properties.Timeout]);
     const handler = timeouts.find(([id]) => String(id).startsWith("ApiHandler"));
     expect(handler?.[1]).toBeLessThan(30);
+  });
+});
+
+describe("名前", () => {
+  it("リソース名に環境名を付けない（環境は AWS アカウントで分ける）。環境名は出力 EnvName で示す", () => {
+    const json = JSON.stringify(template.toJSON().Resources);
+    expect(json).not.toMatch(/haccoli-dev|haccoli-prod/);
+    template.hasResourceProperties("AWS::DynamoDB::GlobalTable", { TableName: "haccoli" });
+    template.hasResourceProperties("AWS::Cognito::UserPool", { UserPoolName: "haccoli" });
+    template.hasOutput("EnvName", { Value: "dev" });
+  });
+
+  it("CI のデプロイ用ロールも、名前に環境名を付けず、信頼は GitHub の Environment ごとに分ける", () => {
+    const ci = Template.fromStack(
+      new CiStack(new App(), "Haccoli-ci", {
+        env: { account: "123456789012", region: "ap-northeast-1" },
+        envName: "dev",
+        subjectPrefixes: ["repo:owner/repo"],
+        existingOidcProviderArn:
+          "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com",
+      }),
+    );
+    ci.hasResourceProperties("AWS::IAM::Role", {
+      RoleName: "haccoli-github-deploy",
+      AssumeRolePolicyDocument: Match.objectLike({
+        Statement: [
+          Match.objectLike({
+            Condition: Match.objectLike({
+              StringEquals: Match.objectLike({
+                "token.actions.githubusercontent.com:sub": ["repo:owner/repo:environment:dev"],
+              }),
+            }),
+          }),
+        ],
+      }),
+    });
   });
 });

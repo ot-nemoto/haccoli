@@ -11,7 +11,7 @@ import { SES_BOUNCE_RATE_THRESHOLD, SES_COMPLAINT_RATE_THRESHOLD } from "../lib/
 function synth(config: EnvConfig): Template {
   const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
   writeFileSync(join(distDir, "index.html"), "<!doctype html>");
-  const stack = new HaccoliStack(new App(), `Haccoli-${config.envName}`, {
+  const stack = new HaccoliStack(new App(), "Haccoli", {
     env: { account: "123456789012", region: "ap-northeast-1" },
     webDistDir: distDir,
     config,
@@ -39,11 +39,11 @@ describe("監視（prod）", () => {
       .map((a) => a.Properties.AlarmName)
       .sort();
     expect(names).toEqual([
-      "haccoli-prod-admin-lambda-errors",
-      "haccoli-prod-api-5xx",
-      "haccoli-prod-api-lambda-errors",
-      "haccoli-prod-ses-bounce-rate",
-      "haccoli-prod-ses-complaint-rate",
+      "haccoli-admin-lambda-errors",
+      "haccoli-api-5xx",
+      "haccoli-api-lambda-errors",
+      "haccoli-ses-bounce-rate",
+      "haccoli-ses-complaint-rate",
     ]);
   });
 

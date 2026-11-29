@@ -22,7 +22,7 @@ jobs:
       - run: npm test
       - run: npm run web:build
       - name: CDK synth
-        run: npm run cdk -- synth Haccoli-dev -c env=dev --quiet
+        run: npm run cdk -- synth Haccoli -c env=dev --quiet
         env:
           # synth のみなので AWS 認証は不要。ダミー値で検証する
           CDK_DEFAULT_ACCOUNT: "123456789012"

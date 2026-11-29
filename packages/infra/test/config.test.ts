@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { App } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadConfig } from "../lib/config.js";
+import { loadConfig, loadEnvName } from "../lib/config.js";
 import { HaccoliStack } from "../lib/haccoli-stack.js";
 
 const ctx = (values: Record<string, string>) => (key: string) => values[key];
@@ -71,7 +71,7 @@ describe("Cognito の送信元（SES の ID）", () => {
     const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
     writeFileSync(join(distDir, "index.html"), "<!doctype html>");
     try {
-      const stack = new HaccoliStack(new App(), "Haccoli-dev", {
+      const stack = new HaccoliStack(new App(), "Haccoli", {
         env: { account: "123456789012", region: "ap-northeast-1" },
         webDistDir: distDir,
         config: loadConfig(ctx(values)),
@@ -90,4 +90,12 @@ describe("Cognito の送信元（SES の ID）", () => {
     );
     expect(sourceArn(from)).toContain("identity/no-reply@recruit.example.jp");
   }, 120_000);
+});
+
+describe("loadEnvName", () => {
+  it("環境名は必須で、既定値を置かない（スタック名が環境で変わらないため）", () => {
+    expect(loadEnvName(ctx({ env: "prod" }))).toBe("prod");
+    expect(() => loadEnvName(ctx({}))).toThrow("-c env=dev または -c env=prod を指定してください");
+    expect(() => loadEnvName(ctx({ env: "stg" }))).toThrow("stg");
+  });
 });
