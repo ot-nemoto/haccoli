@@ -150,7 +150,7 @@ describe("issueAttempt", () => {
     // 公開の直後に発行しても、公開前の課題（版の番号なし）を読まないよう、強い整合性で読む
     const examRead = ddbMock
       .commandCalls(GetCommand)
-      .find((c) => c.args[0].input.Key?.PK === "EXAM#ex");
+      .find((c) => c.args[0].input.Key?.PK === "EXAM#ex" && c.args[0].input.Key?.SK === "META");
     expect(examRead?.args[0].input.ConsistentRead).toBe(true);
     // 同じトランザクションで監査ログを書く（メールアドレス・氏名は含めない）
     const audit = items?.[1]?.Put;

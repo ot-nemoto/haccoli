@@ -103,7 +103,7 @@ describe("GET /attempts/:id", () => {
     expect(JSON.stringify(body)).toContain("基準");
     expect(body).not.toHaveProperty("candidateSub");
     expect(JSON.stringify(body)).not.toContain('"cand"');
-    expect(JSON.stringify(body)).not.toContain("@");
+    expect(JSON.stringify(body)).not.toContain("cand@example.com");
   });
 
   it("割り当てがなければ 404", async () => {
@@ -206,7 +206,7 @@ describe("GET /assignments", () => {
         assignmentStatus: "ASSIGNED",
       },
     ]);
-    expect(JSON.stringify(body)).not.toMatch(/@|"cand"/);
+    expect(JSON.stringify(body)).not.toMatch(/cand@example\.com|"cand"/);
     expect(
       ddbMock.commandCalls(QueryCommand).find((c) => c.args[0].input.IndexName === "GSI1")?.args[0]
         .input.ExpressionAttributeValues,

@@ -488,7 +488,9 @@ describe("そのほかの設定（docs/design.md §6.2・§10）", () => {
     expect(target.Arn).toEqual({ "Fn::GetAtt": [fnId, "Arn"] });
     const roleId = target.RoleArn["Fn::GetAtt"][0];
     const policies = Object.values(prod.findResources("AWS::IAM::Policy")).filter((p) =>
-      JSON.stringify(p.Properties.Roles).includes(roleId),
+      (p.Properties.Roles as unknown[]).some(
+        (r) => JSON.stringify(r) === JSON.stringify({ Ref: roleId }),
+      ),
     );
     expect(policies).toHaveLength(1);
     expect(policies[0]?.Properties.PolicyDocument.Statement).toEqual([
@@ -518,7 +520,9 @@ describe("そのほかの設定（docs/design.md §6.2・§10）", () => {
   });
 
   it("アラームの通知の SNS トピックに許すのは、アラームからの発行の 1 つだけ", () => {
-    const [policy] = resourcesOf(prod, "AWS::SNS::TopicPolicy");
+    const policies = resourcesOf(prod, "AWS::SNS::TopicPolicy");
+    expect(policies).toHaveLength(1);
+    const [policy] = policies;
     const allows = policy?.Properties.PolicyDocument.Statement.filter(
       (s: { Effect: string }) => s.Effect === "Allow",
     );

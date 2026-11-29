@@ -444,7 +444,9 @@ describe("publishExamDraft", () => {
     await expect(publishExamDraft(deps, { examId, version: 3 })).rejects.toThrow(
       "公開の途中で、別の版が公開されました",
     );
-    expect(table.has(`EXAM#${examId}|V#000003`)).toBe(false);
+    // 版は v1 と、CLI の v2 だけ（画面の下書きで v2 を書き換えていない）
+    const versions = [...table.keys()].filter((k) => k.startsWith(`EXAM#${examId}|V#`)).sort();
+    expect(versions).toEqual([`EXAM#${examId}|V#000001`, `EXAM#${examId}|V#000002`]);
     expect(table.get(`EXAM#${examId}|V#000002`)).toMatchObject({ title: "CLI の v2" });
   });
 
