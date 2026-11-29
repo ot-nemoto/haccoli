@@ -15,27 +15,33 @@ export type DeployEnv = "dev" | "prod";
 export interface DeployEvent {
   /** github.event_name */
   event: string;
-  /** github.ref_name（ブランチ名） */
+  /**
+   * github.ref（refs/heads/<ブランチ> など）。ref_name ではなく ref を使う
+   * （ref_name では、main という名前のタグとブランチを区別できない）
+   */
   ref: string;
   /** 手動実行で選んだ環境（inputs.environment） */
   inputEnv?: string;
 }
 
 export function resolveDeployEnv(e: DeployEvent): DeployEnv {
+  // ブランチ以外（タグなど）からはデプロイしない
+  const branch = e.ref.startsWith("refs/heads/") ? e.ref.slice("refs/heads/".length) : undefined;
+  if (!branch) throw new Error(`ブランチからだけデプロイできます: ${e.ref || "（未指定）"}`);
   let env: string;
   if (e.event === "workflow_dispatch") {
     env = e.inputEnv ?? "";
-  } else if (e.event === "push" && e.ref === "main") {
+  } else if (e.event === "push" && branch === "main") {
     env = "prod";
-  } else if (e.event === "push" && e.ref === "develop") {
+  } else if (e.event === "push" && branch === "develop") {
     env = "dev";
   } else {
-    throw new Error(`デプロイしないイベントです: ${e.event}（${e.ref}）`);
+    throw new Error(`デプロイしないイベントです: ${e.event}（${branch}）`);
   }
   if (env !== "dev" && env !== "prod") {
     throw new Error(`デプロイ先は dev か prod です: ${env || "（未指定）"}`);
   }
-  if (env === "prod" && e.ref !== "main") {
+  if (env === "prod" && branch !== "main") {
     throw new Error("prod へは main ブランチからのみデプロイできます");
   }
   return env;
