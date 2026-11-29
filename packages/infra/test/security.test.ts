@@ -105,12 +105,11 @@ describe("Cognito（docs/design.md §4.2）", () => {
       MfaConfiguration: "OFF",
       UsernameConfiguration: { CaseSensitive: false },
     });
-    const [pool] = resourcesOf(prod, "AWS::Cognito::UserPool");
+    const factors: string[] =
+      resourcesOf(prod, "AWS::Cognito::UserPool")[0]?.Properties.Policies.SignInPolicy
+        .AllowedFirstAuthFactors ?? [];
     // PASSWORD は Cognito の仕様上外せない（登録時に誰にも知らせないランダム値を設定する）
-    expect([...pool?.Properties.Policies.SignInPolicy.AllowedFirstAuthFactors].sort()).toEqual([
-      "EMAIL_OTP",
-      "PASSWORD",
-    ]);
+    expect([...factors].sort()).toEqual(["EMAIL_OTP", "PASSWORD"]);
   });
 
   it("アプリクライアントは USER_AUTH（と CDK が付けるリフレッシュ）だけを許可し、存在を明かさない", () => {
