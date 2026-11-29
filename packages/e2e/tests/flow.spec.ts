@@ -100,6 +100,23 @@ test.describe
       expect(await attemptStatus(f)).toBe("GRADED");
     });
 
+    test("確定した採点を開き直すと、読み取り専用で、保存・確定のボタンがない", async ({
+      browser,
+    }) => {
+      await using session = await open(browser, f, f.grader, `/grader/${f.attemptId}`);
+      const { page } = session;
+      await expect(page.getByText(/確定済み（/)).toBeVisible();
+      const scores = page.getByRole("spinbutton");
+      await expect(scores).toHaveCount(4);
+      for (const score of await scores.all()) await expect(score).not.toBeEditable();
+      await expect(scores.first()).toHaveValue("40");
+      const overall = page.getByRole("textbox", { name: "総評" });
+      await expect(overall).toHaveValue("E2E テストの総評です。");
+      await expect(overall).not.toBeEditable();
+      await expect(page.getByRole("button", { name: "採点を確定する" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "下書き保存" })).toHaveCount(0);
+    });
+
     test("管理者が受験の詳細で、回答・採点・総評を見て、提出ファイルをダウンロードする", async ({
       browser,
     }) => {

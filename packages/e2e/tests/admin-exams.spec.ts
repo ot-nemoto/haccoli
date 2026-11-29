@@ -109,6 +109,23 @@ test.describe
       await expect(problems).toHaveCount(0);
       await expect(page.getByRole("button", { name: "公開する" })).toBeEnabled();
       await page.screenshot({ path: testInfo.outputPath("exam-edit.png"), fullPage: true });
+
+      // 保存していない変更があるうちは公開できず、先に保存するよう案内する
+      const intro = page.getByLabel("冒頭説明（Markdown）");
+      await intro.fill("保存前の説明");
+      await expect(page.getByRole("button", { name: "公開する" })).toBeDisabled();
+      await expect(page.getByText("公開するには、先に下書きを保存してください。")).toBeVisible();
+      await intro.fill("");
+      await page.getByRole("button", { name: "下書きを保存" }).click();
+      await expect(page.getByRole("status")).toHaveText("下書きを保存しました。");
+      await expect(page.getByRole("button", { name: "公開する" })).toBeEnabled();
+
+      // まだ公開していない課題は、一覧で「未公開」と出る
+      await page.getByRole("link", { name: "課題の一覧へ" }).click();
+      const row = page.getByRole("table", { name: "課題の一覧" }).getByRole("row").filter({
+        hasText: examId,
+      });
+      await expect(row).toContainText("未公開");
     });
 
     test("プレビューで候補者の画面と採点基準を確かめ、公開する", async ({ browser }, testInfo) => {
