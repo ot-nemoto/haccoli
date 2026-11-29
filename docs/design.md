@@ -48,7 +48,7 @@
 - コードのブラウザ内エディタ入力、GitHub URL による提出（MVP のソースコード提出は zip のみ）
 - 提出コードの実行・自動テスト、マルウェアスキャン
 - 期限処理バッチ失敗のアラーム（期限判定は書き込み時の条件チェックで担保されるため、バッチ失敗は表示上のステータスずれに留まる）
-- 管理 CLI の `candidate:import`（CSV 一括登録）。MVP では `candidate:add` を 1 人ずつ実行する。監査ログは Phase 2 で管理画面と同時に実装する（§14.4）
+- 管理 CLI の `candidate:import`（CSV 一括登録）。MVP では `candidate:add` を 1 人ずつ実行する。監査ログは Phase 2 の Step 7 で実装した（§14.4）
 
 ---
 
@@ -80,7 +80,7 @@
 ```mermaid
 flowchart LR
   subgraph Client
-    B[ブラウザ<br/>React SPA<br/>候補者・採点者]
+    B[ブラウザ<br/>React SPA<br/>候補者・採点者・管理者]
     ADM[管理者 CLI<br/>npm run admin]
   end
 
@@ -90,14 +90,21 @@ flowchart LR
     B -->|InitiateAuth / RespondToAuthChallenge| COG[Cognito User Pool<br/>Email OTP]
     COG -->|OTPメール| SES[Amazon SES]
     B -->|JWT 付き API| APIGW[API Gateway HTTP API<br/>JWT Authorizer]
-    APIGW --> L[Lambda: API]
+    APIGW -->|"/api/*（/api/admin/* 以外）"| L[Lambda: API<br/>候補者・採点者]
+    APIGW -->|"/api/admin/*"| LA[Lambda: 管理者 API]
     L --> DDB[(DynamoDB)]
     L -->|署名付きURL発行| S3F[(S3<br/>提出ファイル)]
+    LA --> DDB
+    LA --> AUD[(DynamoDB<br/>監査ログ)]
+    LA -->|ユーザー管理| COG
+    LA -->|署名付きGET発行| S3F
     B -->|署名付きURLで直接 PUT/GET| S3F
     EB[EventBridge Scheduler<br/>1時間毎] --> LB[Lambda: 期限処理]
     LB --> DDB
     ADM -->|IAM / AWS SDK| COG
     ADM -->|IAM / AWS SDK| DDB
+    ADM -->|IAM / AWS SDK| AUD
+    ADM -->|"user:purge で全版を削除"| S3F
   end
 ```
 
@@ -106,14 +113,14 @@ flowchart LR
 | 領域         | 採用                                                                          | 理由 / 代替案                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | フロント配信 | S3 + CloudFront                                                               | 低コスト・定番                                                                                                    |
-| フロント実装 | React + Vite（SPA）                                                           | 候補者・採点者の画面を 1 SPA にルーティングで収容。Markdown 表示はサニタイズ付きレンダラ                          |
+| フロント実装 | React + Vite（SPA）                                                           | 候補者・採点者・管理者の画面を 1 SPA にルーティングで収容。Markdown 表示はサニタイズ付きレンダラ                  |
 | 認証         | Cognito User Pool（Essentials 機能プラン）の `USER_AUTH` フロー + `EMAIL_OTP` | 要件「メールにパスコード、毎回必須」にそのまま合致。**Email OTP 利用には SES 連携（DEVELOPER 送信）が必須**       |
 | メール送信   | Amazon SES                                                                    | 送信元ドメインは別途決定（§9）。決定までは dev 環境で SES サンドボックス＋検証済みアドレスで開発                  |
-| API          | API Gateway HTTP API + Lambda（Node.js）                                      | JWT Authorizer が Cognito と直結。Lambda 内は Hono で単一関数にまとめる                                           |
+| API          | API Gateway HTTP API + Lambda（Node.js）                                      | JWT Authorizer が Cognito と直結。Lambda 内は Hono。候補者・採点者用と管理者用の 2 関数に分ける（§14.3）          |
 | DB           | DynamoDB（オンデマンド）                                                      | 低トラフィック・スキーマ単純・運用不要                                                                            |
 | 提出ファイル | S3（非公開）+ 署名付き URL                                                    | Lambda を経由せずブラウザから直接アップロード／ダウンロード（Lambda のペイロード上限回避）                        |
 | 期限処理     | EventBridge Scheduler + Lambda                                                | 期限切れ受験を未提出（EXPIRED）へ遷移。厳密な期限判定は書き込み時の条件チェックで担保し、バッチは状態の後片付け役 |
-| 管理操作     | Node.js CLI（`scripts/admin`）                                                | 管理画面不要との方針による（MVP）。Phase 2 で管理画面を追加し、CLI はスーパー管理者用に残す（§14）                |
+| 管理操作     | Node.js CLI（`packages/admin-cli`）                                           | 管理画面不要との方針による（MVP）。Phase 2 で管理画面を追加し、CLI はスーパー管理者用に残す（§14）                |
 | IaC          | AWS CDK（TypeScript）                                                         | 言語統一                                                                                                          |
 
 ---
@@ -163,14 +170,14 @@ sequenceDiagram
 - API Gateway の JWT Authorizer で署名・有効期限・`client_id` を検証
 - Lambda ミドルウェアで `cognito:groups` を見てルート単位に認可
 - **リソース単位の認可**（候補者は自分の受験のみ、採点者は自分に割り当てのある受験のみ）を必ずサーバー側で実施
-- スーパー管理者は Cognito に存在しない。CLI 実行用の IAM ロール（Cognito 管理操作・DynamoDB 読み書き・S3 読み取り）を CDK で作成し、スーパー管理者のみ引き受け可能にする（未実装）
+- スーパー管理者は Cognito に存在しない。CLI 実行用の IAM ロール（Cognito 管理操作・業務データと監査ログの DynamoDB 読み書き・S3 の読み取りと削除〈`user:purge`〉）を CDK で作成し、スーパー管理者のみ引き受け可能にする（未実装）
 - Phase 2 の管理者（`admin`）の認可は §14.3
 
 ---
 
 ## 5. 課題定義
 
-課題は `exams/<examId>/` に置き、CLI（`exam:publish`）で DynamoDB に投入する。投入毎に `version` を採番し、受験はどの版で発行されたかを保持する（受験中に課題を直しても既存受験に影響しない）。
+課題は `exams/<examId>/` に置き、CLI（`exam:publish`）で DynamoDB に投入する。投入毎に `version` を採番し（最新版と同じ内容なら版を作らない）、受験はどの版で発行されたかを保持する（受験中に課題を直しても既存受験に影響しない）。Phase 2 からは管理画面でも作成・編集・公開できる（§14.5）。
 
 ```
 exams/backend-2026/
@@ -218,7 +225,7 @@ exams/backend-2026/
 
 ### 5.2 ソースコード（zip）提出の仕様
 
-- 形式は `.zip` のみ、上限 **20MB**（課題定義で問題毎に変更可）
+- 形式は `.zip` のみ、上限 **20MB**（課題定義で問題毎に 20MB 以下へ変更可）
 - 拡張子チェックに加え、サーバー側でファイル先頭のマジックナンバー（`PK\x03\x04`）を検証
 - サーバーで SHA-256 を記録し、採点画面に表示（提出物の同一性確認用）
 - 採点者はダウンロードしてローカルで確認する（MVP ではシステム内での展開・プレビューは行わない）
@@ -228,7 +235,7 @@ exams/backend-2026/
 
 ## 6. データモデル（DynamoDB シングルテーブル）
 
-テーブル名: `Haccoli`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
+テーブル名: `haccoli-<env>`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
 
 ### 6.1 エンティティ
 
@@ -243,17 +250,17 @@ erDiagram
   ASSIGNMENT ||--o| GRADE : "採点結果"
 ```
 
-| エンティティ         | PK                    | SK                   | 主な属性                                                                                                                              | GSI                                                                                 |
-| -------------------- | --------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| User                 | `USER#<sub>`          | `PROFILE`            | email, name, role（Phase 2 で `roles: Role[]`。§14.2）, disabled, createdAt                                                           | GSI1: `EMAIL#<email>` / `USER`                                                      |
-| Exam                 | `EXAM#<examId>`       | `META`               | title, latestVersion                                                                                                                  |                                                                                     |
-| ExamVersion          | `EXAM#<examId>`       | `V#<version>`        | 課題定義全体（intro, questions[] 本文含む）, publishedAt                                                                              |                                                                                     |
-| Attempt（受験）      | `ATTEMPT#<attemptId>` | `META`               | candidateSub, **candidateName**（非正規化）, examId, examVersion, status, issuedAt, **deadlineAt**, startedAt, submittedAt, expiredAt | GSI1: `CAND#<sub>` / `ATTEMPT#<issuedAt>`、GSI2: `STATUS#<status>` / `<deadlineAt>` |
-| Answer               | `ATTEMPT#<attemptId>` | `ANS#<qid>`          | type, content（§5.1）, updatedAt, version（楽観ロック）                                                                               |                                                                                     |
-| Assignment           | `ATTEMPT#<attemptId>` | `ASSIGN#<graderSub>` | graderName, assignedAt, status(ASSIGNED/DRAFT/DONE)                                                                                   | GSI1: `GRADER#<sub>` / `ASSIGN#<assignedAt>`                                        |
-| Grade                | `ATTEMPT#<attemptId>` | `GRADE#<graderSub>`  | items: {qid: {score?, comment?}}, overallComment, finalizedAt                                                                         |                                                                                     |
-| ExamDraft（Phase 2） | `EXAM#<examId>`       | `DRAFT`              | 編集中の課題定義, version（楽観ロック）, updatedAt, updatedBy（§14.5）                                                                |                                                                                     |
-| AuditLog（Phase 2）  | `AUDIT#<yyyymm>`      | `<timestamp>#<uuid>` | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                        |                                                                                     |
+| エンティティ         | PK                    | SK                                          | 主な属性                                                                                                                                                                                                      | GSI                                                                                 |
+| -------------------- | --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| User                 | `USER#<sub>`          | `PROFILE`                                   | email, name, roles（`Role[]`。移行前の `role` のみのアイテムは `[role]` として読む。§14.2）, disabled, createdAt                                                                                              | GSI1: `EMAIL#<email>` / `USER`                                                      |
+| Exam                 | `EXAM#<examId>`       | `META`                                      | title, latestVersion（管理画面で作成し未公開の課題には無い）, updatedAt                                                                                                                                       |                                                                                     |
+| ExamVersion          | `EXAM#<examId>`       | `V#<version>`（6 桁 0 埋め。例 `V#000001`） | version, title, 課題定義全体（definition。intro, questions[] 本文含む）, publishedAt                                                                                                                          |                                                                                     |
+| Attempt（受験）      | `ATTEMPT#<attemptId>` | `META`                                      | candidateSub, **candidateName**・examTitle（非正規化）, examId, examVersion, status, issuedAt, **deadlineAt**, startedAt, submittedAt, expiredAt, canceledAt, gradedAt, assignmentCount（採点者の割り当て数） | GSI1: `CAND#<sub>` / `ATTEMPT#<issuedAt>`、GSI2: `STATUS#<status>` / `<deadlineAt>` |
+| Answer               | `ATTEMPT#<attemptId>` | `ANS#<qid>`                                 | qid, content（§5.1）, updatedAt, version（楽観ロック）                                                                                                                                                        |                                                                                     |
+| Assignment           | `ATTEMPT#<attemptId>` | `ASSIGN#<graderSub>`                        | graderName, candidateName・examTitle（非正規化）, assignedAt, status(ASSIGNED/DRAFT/DONE), finalizedAt                                                                                                        | GSI1: `GRADER#<sub>` / `ASSIGN#<assignedAt>`                                        |
+| Grade                | `ATTEMPT#<attemptId>` | `GRADE#<graderSub>`                         | items: {qid: {score?, comment?}}, overallComment, version（楽観ロック）, updatedAt, finalizedAt                                                                                                               |                                                                                     |
+| ExamDraft（Phase 2） | `EXAM#<examId>`       | `DRAFT`                                     | 編集中の課題定義, version（楽観ロック）, baseVersion（元にした公開版）, publishedVersion, updatedAt, updatedBy（§14.5）                                                                                       |                                                                                     |
+| AuditLog（Phase 2）  | `AUDIT#<yyyymm>`      | `<timestamp>#<uuid>`                        | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                                                                                                |                                                                                     |
 
 - 受験 1 件に回答・割り当て・採点を同一 PK でぶら下げ、1 クエリで全体を取得
 - 監査ログ（AuditLog）だけは別のテーブル（`haccoli-<env>-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
@@ -265,7 +272,7 @@ erDiagram
 
 - バケット: 非公開、SSE-S3 暗号化、バージョニング有効、パブリックアクセスブロック
 - キー: `attempts/<attemptId>/<qid>/<uuid>/<sanitizedFileName>`
-- アップロード: API が **署名付き POST**（`content-length-range` 条件でサイズ制限、有効期限 5 分）を発行 → ブラウザから直接送信 → 回答保存 API で `fileKey` を登録（サーバーで `HeadObject` によりプレフィックス・サイズを検証）
+- アップロード: API が **署名付き POST**（`content-length-range` 条件でサイズ制限、有効期限 5 分）を発行 → ブラウザから直接送信 → 回答保存 API で `fileKey` を登録（サーバーで `GetObject` によりプレフィックス・サイズ・先頭バイトを検証。下記）
 - ダウンロード（採点者）: API が割当確認後に署名付き GET URL（有効期限 5 分、`Content-Disposition: attachment`）を発行
 - 期限後はアップロード URL を発行しない
 - ライフサイクル: 差し替え時に API が旧ファイルを削除し、バージョニングの旧版は 30 日後に削除（それまでは復元可能）
@@ -285,6 +292,7 @@ stateDiagram-v2
   IN_PROGRESS --> EXPIRED: 期限到来（着手済み・未提出）
   SUBMITTED --> GRADING: 採点者が採点開始
   GRADING --> GRADED: 全割当採点者が確定
+  GRADED --> GRADING: 管理者が採点者を追加
   NOT_STARTED --> CANCELED: 管理者が取消
   IN_PROGRESS --> CANCELED: 管理者が取消
   EXPIRED --> NOT_STARTED: 管理者が期限延長（未着手だった場合）
@@ -353,24 +361,27 @@ stateDiagram-v2
 
 ## 8. 管理 CLI
 
-`npm run admin -- <command>` で実行。AWS プロファイル（管理者用 IAM ロール）と環境（`--env dev|prod`）を指定する。
+`npm run admin -- -e <dev|prod> <command>` で実行。AWS の認証情報（管理者用 IAM）と環境（`-e, --env`）を指定する。prod の変更操作と `user:purge` は確認を求める（`-y, --yes` で省略）。コマンドとオプションの一覧は [README](../README.md) の「管理 CLI」
 
-| コマンド                                              | 内容                                                                                    |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `candidate:add --email --name`                        | 候補者登録（Cognito ユーザー作成 + グループ + User 保存）                               |
-| `candidate:import --csv`                              | CSV 一括登録（**後続フェーズ**）                                                        |
-| `candidate:disable --email`                           | 無効化                                                                                  |
-| `grader:add --email --name` / `grader:disable`        | 採点者登録・無効化                                                                      |
-| `exam:publish --dir exams/<examId>`                   | 課題定義の検証・投入（新しい版を作成）                                                  |
-| `exam:list`                                           | 課題と版の一覧                                                                          |
-| `attempt:issue --email --exam --deadline YYYY-MM-DD`  | 受験発行（最新版で発行、期限＝指定日 23:59 JST）                                        |
-| `attempt:extend --attempt --deadline YYYY-MM-DD`      | 期限延長（`EXPIRED` からの復帰を含む）                                                  |
-| `attempt:cancel --attempt`                            | 取消（未着手・受験中のみ。期限切れ・提出済み以降は不可）                                |
-| `attempt:assign --attempt --grader <email>...`        | 採点者割り当て（複数指定可。`EXPIRED` / `CANCELED` は不可）                             |
-| `attempt:list [--status]`                             | 受験一覧（進捗・期限・採点状況）                                                        |
-| `result:export --exam [--out results.csv]`            | 採点結果の CSV 出力（採点者別の問題ごとの点数・コメント）                               |
-| `user:purge --email`                                  | 個人データ削除（Cognito・DynamoDB・S3）。候補者のみ・採点済みか取消・期限切れの受験のみ |
-| `admin:add --email [--name]` / `admin:remove --email` | 管理者の権限の付与・削除（Phase 2。採点者への付与、または新規登録）                     |
+| コマンド                                                                               | 内容                                                                                           |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `candidate:add --email --name` / `candidate:list`                                      | 候補者登録（Cognito ユーザー作成 + グループ + User 保存）・一覧                                |
+| `candidate:import --csv`                                                               | CSV 一括登録（**後続フェーズ**）                                                               |
+| `candidate:disable --email`                                                            | 無効化                                                                                         |
+| `grader:add --email [--name]` / `grader:list` / `grader:remove` / `grader:disable`     | 採点者登録（新規は `--name` 必須。登録済みの職員にはロールの付与）・一覧・ロールの削除・無効化 |
+| `exam:publish --dir exams/<examId> [--dry-run]`                                        | 課題定義の検証・投入（新しい版を作成。最新版と同じ内容なら作らない。`--dry-run` は検証のみ）   |
+| `exam:list`                                                                            | 課題と最新版の一覧（未公開の課題は「（未公開）」）                                             |
+| `attempt:issue --email --exam --deadline YYYY-MM-DD [--force]`                         | 受験発行（最新版で発行、期限＝指定日 23:59 JST。当日は `--force` のみ）                        |
+| `attempt:extend --attempt --deadline YYYY-MM-DD [--force]`                             | 期限延長（`EXPIRED` からの復帰を含む。当日は `--force` のみ）                                  |
+| `attempt:cancel --attempt`                                                             | 取消（未着手・受験中のみ。期限切れ・提出済み以降は不可）                                       |
+| `attempt:assign --attempt --grader <email>...`                                         | 採点者割り当て（複数指定可。`EXPIRED` / `CANCELED` は不可）                                    |
+| `attempt:list [--status]`                                                              | 受験一覧（進捗・期限・採点状況）                                                               |
+| `result:export --exam [--out results.csv]`                                             | 採点結果の CSV 出力（採点者別の問題ごとの点数・コメント）                                      |
+| `user:purge --email`                                                                   | 個人データ削除（Cognito・DynamoDB・S3）。候補者のみ・採点済みか取消・期限切れの受験のみ        |
+| `admin:add --email [--name]` / `admin:list` / `admin:remove --email` / `admin:disable` | 管理者の権限の付与・削除・一覧・無効化（Phase 2。採点者への付与、または新規登録）              |
+| `user:migrate-roles`                                                                   | `role` から `roles` への一括移行（Phase 2。§14.2）                                             |
+| `audit:list [--month YYYY-MM] [--action]`                                              | 監査ログの一覧（Phase 2。§14.4）                                                               |
+| `web:config`                                                                           | ローカルの SPA 用の設定ファイル（`packages/web/public/config.json`）を生成                     |
 
 - （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `haccoli-<env>-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
 - 本番操作時は確認プロンプトを出す
@@ -472,19 +483,21 @@ npm workspaces によるモノレポ。
 ```
 haccoli/
 ├─ packages/
-│  ├─ infra/        # AWS CDK（1 環境 1 スタック。Construct: Auth / Data / Storage / Api / Web / Jobs）
+│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Haccoli-<env>`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci-<env>` スタック）
 │  ├─ core/         # ドメインロジック（状態遷移・期限計算・課題定義スキーマ）、DynamoDB リポジトリ
 │  ├─ api/          # Lambda ハンドラ（Hono）、期限処理 Lambda
 │  ├─ web/          # React + Vite SPA
 │  ├─ admin-cli/    # 管理 CLI（core を利用）
-│  └─ shared/       # API の型・zod スキーマ（api / web で共有）
+│  ├─ shared/       # API の型・zod スキーマ（api / web で共有）
+│  └─ e2e/          # dev 環境に対する E2E テスト（Playwright）
 ├─ exams/           # 課題定義（JSON + Markdown）
 └─ docs/
-   └─ design.md
+   ├─ design.md
+   └─ runbook.md    # 運用手順書
 ```
 
 - Lint/Format: Biome（devcontainer に導入済み）
-- テスト: Vitest（core はユニットテスト中心、DynamoDB はローカル実行環境でテスト）
+- テスト: Vitest（core はユニットテスト中心。DynamoDB・Cognito・S3 は `aws-sdk-client-mock` でモックする）。画面は E2E（Playwright、dev 環境）
 
 ---
 
@@ -568,7 +581,7 @@ MVP は管理操作を CLI に限定していた（§3.1）。本番運用で、
 
 ### 14.4 監査ログ
 
-管理画面と同時に実装する（§8 で後続フェーズとしていたもの）。管理者（画面）とスーパー管理者（CLI）の **すべての変更操作** を記録する。
+Step 7 で実装した（管理画面〈Step 8〉より先。§8 で後続フェーズとしていたもの）。管理者（画面）とスーパー管理者（CLI）の **すべての変更操作** を記録する。
 
 | 項目     | 内容                                                                                                                                                                                                                 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -621,7 +634,7 @@ MVP は管理操作を CLI に限定していた（§3.1）。本番運用で、
 | PUT    | `/admin/users/{sub}/roles`                               | 採点者・管理者のロールの付与・削除（自分の `admin` は不可） |
 | POST   | `/admin/users/{sub}/disable`                             | 無効化（自分自身は不可）                                    |
 | GET    | `/admin/exams`                                           | 課題の一覧（最新版・下書きの有無）                          |
-| GET    | `/admin/exams/{examId}`                                  | 最新版と下書き                                              |
+| GET    | `/admin/exams/{examId}`                                  | 最新版・下書き・版の履歴                                    |
 | PUT    | `/admin/exams/{examId}/draft`                            | 下書きの保存（作成を含む。楽観ロック）                      |
 | POST   | `/admin/exams/{examId}/publish`                          | 下書きを検証して新しい版として公開                          |
 | GET    | `/admin/summary`                                         | ダッシュボード（件数・期限が近い受験・未割り当て）          |
