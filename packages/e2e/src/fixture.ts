@@ -435,3 +435,11 @@ export function tinyZip(name: string, content: string): Buffer {
   end.writeUInt32LE(centralOffset, 16);
   return Buffer.concat([local, file, data, central, file, end]);
 }
+
+/** 後片付けをすべて実行し、失敗があれば全部の理由をまとめて投げる（最初の 1 件だけにしない） */
+export async function settleAll(tasks: Promise<unknown>[]): Promise<void> {
+  const reasons = (await Promise.allSettled(tasks))
+    .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+    .map((r) => r.reason);
+  if (reasons.length > 0) throw new AggregateError(reasons, "E2E の後片付けに失敗しました");
+}

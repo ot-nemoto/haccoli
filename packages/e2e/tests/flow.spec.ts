@@ -11,6 +11,7 @@ import {
   prepare,
   prepareStaff,
   type StaffFixture,
+  settleAll,
   setUp,
   tearDown,
   tearDownStaff,
@@ -30,19 +31,17 @@ test.describe
     let ctx: Context;
     let candidateEmail: string;
     let f: Fixture;
-    let staff: StaffFixture;
+    // 管理者の閲覧のテストでだけ使う（常設の e2e-admin がなくても、受験と採点の流れは確かめられる）
+    let staff: StaffFixture | undefined;
 
     test.beforeAll(async () => {
       ({ ctx, candidateEmail } = await setUp());
       f = await prepare(ctx, candidateEmail);
-      staff = await prepareStaff(ctx);
     });
 
     test.afterAll(async () => {
       if (!ctx) return;
-      const r = await Promise.allSettled([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]);
-      const failed = r.find((x) => x.status === "rejected");
-      if (failed) throw (failed as PromiseRejectedResult).reason;
+      await settleAll([tearDown(ctx, candidateEmail), ...(staff ? [tearDownStaff(ctx)] : [])]);
     });
 
     test("候補者が回答して提出する", async ({ browser }) => {
@@ -104,6 +103,7 @@ test.describe
     test("管理者が受験の詳細で、回答・採点・総評を見て、提出ファイルをダウンロードする", async ({
       browser,
     }) => {
+      staff = await prepareStaff(ctx);
       await using session = await openPage(
         browser,
         staff.webUrl,

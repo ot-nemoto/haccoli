@@ -8,6 +8,7 @@ import {
   prepareCandidate,
   prepareStaff,
   type StaffFixture,
+  settleAll,
   setUp,
   tearDown,
   tearDownStaff,
@@ -236,9 +237,7 @@ test.describe("管理画面の課題（下書きの版の保護）", () => {
 
   test.afterAll(async () => {
     if (!ctx) return;
-    const r = await Promise.allSettled([tearDownStaff(ctx), deleteE2eExam(ctx, examId)]);
-    const failed = r.find((x) => x.status === "rejected");
-    if (failed) throw (failed as PromiseRejectedResult).reason;
+    await settleAll([tearDownStaff(ctx), deleteE2eExam(ctx, examId)]);
   });
 
   test("画面を開いた後に CLI で新しい版が入ったら、初めて保存した下書きは開いた版を元にし、公開できない", async ({
@@ -257,7 +256,8 @@ test.describe("管理画面の課題（下書きの版の保護）", () => {
     const warning = page.getByRole("alert").filter({ hasText: "このままでは公開できません" });
     await expect(warning).toContainText("v1 を元にしていますが、その後に v2 が公開されました");
     await expect(page.getByRole("button", { name: "公開する" })).toBeDisabled();
-    // 版は v2 のまま（画面の内容で上書きしていない）
-    expect((await getExamVersion(ctx.deps, examId, 3))?.title).toBeUndefined();
+    // 版は CLI で入れた v2 のまま（画面の内容で新しい版を作っていない・v2 を書き換えていない）
+    expect(await getExamVersion(ctx.deps, examId, 3)).toBeUndefined();
+    expect((await getExamVersion(ctx.deps, examId, 2))?.title).toBe("E2E 版の保護 v2");
   });
 });
