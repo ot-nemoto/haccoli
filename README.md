@@ -11,10 +11,10 @@
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
 | `packages/core`      | ドメインロジック（ユーザー登録など）。API と管理 CLI で共有                                            |
 | `packages/shared`    | API の型・課題定義の型。API と SPA で共有（zod スキーマは `@haccoli/shared/schemas` でサーバー側のみ） |
-| `exams/`             | 課題定義（`exam.json` + Markdown）。`exam:publish` で投入                                              |
+| `exams/`             | 課題定義のサンプルと初期投入用。`exam:publish` で投入（画面でも作成可）                                |
 | `packages/api`       | API（Lambda + Hono）。CloudFront の `/api/*` から API Gateway 経由で呼ばれる                           |
 | `packages/infra`     | AWS CDK（Cognito / DynamoDB / API Gateway + Lambda / S3 + CloudFront）                                 |
-| `packages/web`       | React + Vite SPA（候補者・採点者画面）                                                                 |
+| `packages/web`       | React + Vite SPA（候補者・採点者・管理者の画面）                                                       |
 | `packages/admin-cli` | 管理者用 CLI                                                                                           |
 | `packages/e2e`       | dev 環境に対する E2E テスト（Playwright）                                                              |
 
@@ -43,9 +43,9 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 - ログインはメール OTP のため自動化できない。テスト用ユーザーに限り、実行ごとに生成したパスワードで Cognito のトークンを取り、画面の sessionStorage に入れて開く。**OTP を入力するログイン画面はテストの対象外**
 - テスト用の候補者（`e2e-cand-…@example.com`）は実行ごとに作り、終了時に `user:purge` と同じ処理で削除する（途中で失敗しても、取消・採点の確定をしてから削除する）
 - 採点者 `e2e-grader@example.com` は削除できないため使い回す。終了時にパスワードを再びランダムな値に戻し、リフレッシュトークンを失効させる（アクセストークンは発行から 60 分まで有効）
-- 管理画面のテストは、dev に常設の管理者 `e2e-admin@example.com` を使う（なければ `npm run admin -- -e dev admin:add --email e2e-admin@example.com --name "E2E 管理者"` で登録する）。e2e-grader への管理者のロールの付与と削除を画面から行い、終了時に e2e-grader を採点者だけに戻す。パスワードの扱いは e2e-grader と同じ
+- 管理画面のテストは、dev に常設の管理者 `e2e-admin@example.com` を使う（なければ `npm run admin -- -e dev admin:add --email e2e-admin@example.com --name "E2E 管理者"` で登録する）。e2e-grader への管理者のロールの付与と削除を画面から行い、終了時に e2e-grader を採点者だけに戻す。実行ごとの候補者を画面から登録・無効化し、終了時に削除する。パスワードの扱いは e2e-grader と同じ
 - 受験の管理画面のテストは、実行ごとの候補者に画面から受験を発行し、e2e-grader の割り当て・期限の変更・取消と、採点結果の CSV の出力を行う。ダウンロードした CSV は Playwright の一時ファイルのまま読み、コピーしない。候補者は終了時に削除する
-- 課題の管理画面のテストは、実行ごとに `e2e-exam-…` の課題を画面で作って公開し、終了時に IAM の権限で削除する（`@haccoli/admin-cli/testing` の `deleteE2eExam`。dev の `e2e-exam-` で始まる課題だけ消せる）
+- 課題の管理画面のテストは、実行ごとに `e2e-exam-…` の課題を画面で作って公開し、その課題への受験の発行、CLI で新しい版を投入した後の作り直し、保存していない変更の確認を確かめる。課題は終了時に IAM の権限で削除する（`@haccoli/admin-cli/testing` の `deleteE2eExam`。dev の `e2e-exam-` で始まる課題だけ消せる）
 - 課題 `exams/sample-2026` を投入する（内容が同じなら何もしない）
 - **CSP の違反**：各テストで開いた画面の `securitypolicyviolation` を集め、1 件でもあればそのテストを失敗にする（`openPage` の後片付けで、`expect.soft` で確かめる。テスト本体の失敗と違反の両方が報告に出る）。失敗のメッセージには、違反した項目（`violatedDirective`）・読み込もうとしたもの（`blockedURI`）・画面を出す。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）や、ライブラリの追加・外部への通信で CSP の許可を足し忘れたことに気づくため
   - ローカルの SPA（`HACCOLI_E2E_BASE_URL=http://localhost:5173`）には CSP が付かないため、違反は常に 0 件になり、確かめられない。CSP に関わる変更は、dev にデプロイした後の `npm run e2e` で確かめる
@@ -60,7 +60,7 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 | `main`    | prod       | push で自動デプロイ（Environment の承認設定を推奨） |
 
 - `.github/workflows/deploy.yml`: lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能
-- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / `cdk synth`
+- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
 
@@ -120,6 +120,7 @@ npm run admin -- -e dev candidate:list
 
 - 候補者: `<WebUrl>/login`
 - 採点者: `<WebUrl>/grader/login`
+- 管理者: `<WebUrl>/admin/login`
 
 ### ローカルからのデプロイ（緊急時など）
 
@@ -152,24 +153,24 @@ npm run admin -- -e <dev|prod> <command> [options]
 npm run admin -- --help
 ```
 
-| コマンド                                                                                      | 内容                                                                                                                                   |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `candidate:add --email --name` / `grader:add --email [--name]` / `admin:add --email [--name]` | 登録。登録済みの採点者・管理者に対する `grader:add` / `admin:add` はロールの付与（兼任。次のログインから有効）                         |
-| `candidate:list` / `grader:list` / `admin:list`                                               | 一覧（ロールを表示）                                                                                                                   |
-| `candidate:disable --email` / `grader:disable --email` / `admin:disable --email`              | 無効化（ほかのロールも含めてログインできなくなる）                                                                                     |
-| `grader:remove --email` / `admin:remove --email`                                              | ロールを外す（最後のロールは外せない。即時に無効）                                                                                     |
-| `user:migrate-roles`                                                                          | 利用者のロールを複数ロールの形式に移行する（Step 7 のデプロイ後に 1 回。何度実行してもよい）                                           |
-| `exam:publish --dir exams/<examId> [--dry-run]`                                               | 課題定義を検証して投入（新しい版を作成。同じ内容なら何もしない）                                                                       |
-| `exam:list`                                                                                   | 課題と最新版の一覧                                                                                                                     |
-| `attempt:issue --email --exam --deadline YYYY-MM-DD [--force]`                                | 受験を発行（最新版、期限 = 指定日 23:59 JST。当日指定は `--force`）                                                                    |
-| `attempt:extend --attempt --deadline YYYY-MM-DD [--force]`                                    | 受験期限を変更（期限切れ `EXPIRED` からの復帰を含む。提出済み・取消は不可）                                                            |
-| `attempt:cancel --attempt`                                                                    | 受験を取消（未着手・受験中のみ。保存済みの回答は残す。元に戻せない）                                                                   |
-| `attempt:list [--status]`                                                                     | 受験の一覧（期限切れはバッチ前でも `EXPIRED` と表示）                                                                                  |
-| `attempt:assign --attempt --grader <email...>`                                                | 採点者を割り当て（複数可。EXPIRED / CANCELED は不可。割り当ての解除は未対応）                                                          |
-| `result:export --exam [--out results.csv]`                                                    | 採点結果を CSV 出力（受験 × 採点者ごとに 1 行。候補者の個人情報を含む）                                                                |
-| `user:purge --email`                                                                          | 候補者の個人データを削除（Cognito・DynamoDB・S3 の全バージョン）。採点が終わっていない受験があると拒否。dev でも確認あり。元に戻せない |
-| `audit:list [--month YYYY-MM] [--action]`                                                     | 監査ログの一覧（JST の月ごと、新しい順。既定は今月）                                                                                   |
-| `web:config`                                                                                  | ローカル開発用の SPA 設定を生成                                                                                                        |
+| コマンド                                                                                      | 内容                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `candidate:add --email --name` / `grader:add --email [--name]` / `admin:add --email [--name]` | 登録（新規登録では `--name` が必須）。登録済みの採点者・管理者に対する `grader:add` / `admin:add` はロールの付与（`--name` は不要。兼任。次のログインから有効） |
+| `candidate:list` / `grader:list` / `admin:list`                                               | 一覧（ロールを表示）                                                                                                                                            |
+| `candidate:disable --email` / `grader:disable --email` / `admin:disable --email`              | 無効化（ほかのロールも含めてログインできなくなる）                                                                                                              |
+| `grader:remove --email` / `admin:remove --email`                                              | ロールを外す（最後のロールは外せない。即時に無効）                                                                                                              |
+| `user:migrate-roles`                                                                          | 利用者のロールを複数ロールの形式に移行する（Step 7 のデプロイ後に 1 回。何度実行してもよい）                                                                    |
+| `exam:publish --dir exams/<examId> [--dry-run]`                                               | 課題定義を検証して投入（新しい版を作成。同じ内容なら何もしない）                                                                                                |
+| `exam:list`                                                                                   | 課題と最新版の一覧                                                                                                                                              |
+| `attempt:issue --email --exam --deadline YYYY-MM-DD [--force]`                                | 受験を発行（最新版、期限 = 指定日 23:59 JST。当日指定は `--force`）                                                                                             |
+| `attempt:extend --attempt --deadline YYYY-MM-DD [--force]`                                    | 受験期限を変更（期限切れ `EXPIRED` からの復帰を含む。提出済み・取消は不可）                                                                                     |
+| `attempt:cancel --attempt`                                                                    | 受験を取消（未着手・受験中のみ。保存済みの回答は残す。元に戻せない）                                                                                            |
+| `attempt:list [--status]`                                                                     | 受験の一覧（期限切れはバッチ前でも `EXPIRED` と表示）                                                                                                           |
+| `attempt:assign --attempt --grader <email...>`                                                | 採点者を割り当て（複数可。EXPIRED / CANCELED は不可。割り当ての解除は未対応）                                                                                   |
+| `result:export --exam [--out results.csv]`                                                    | 採点結果を CSV 出力（受験 × 採点者ごとに 1 行。候補者の個人情報を含む）                                                                                         |
+| `user:purge --email`                                                                          | 候補者の個人データを削除（Cognito・DynamoDB・S3 の全バージョン）。採点が終わっていない受験があると拒否。dev でも確認あり。元に戻せない                          |
+| `audit:list [--month YYYY-MM] [--action]`                                                     | 監査ログの一覧（JST の月ごと、新しい順。既定は今月）                                                                                                            |
+| `web:config`                                                                                  | ローカル開発用の SPA 設定を生成                                                                                                                                 |
 
 prod に対する変更操作は確認プロンプトが出る（`-y` で省略）。
 
