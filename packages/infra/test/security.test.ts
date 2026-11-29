@@ -308,3 +308,143 @@ describe("CI のデプロイ用ロール", () => {
     expect(Object.keys(statements[0].Condition)).toEqual(["StringEquals"]);
   });
 });
+
+describe("候補者・採点者の API と期限処理の Lambda の権限（足していないことも確かめる）", () => {
+  /** PolicyName の先頭で選んだ、Lambda の実行ロールのポリシーの Statement */
+  const statementsOf = (t: Template, prefix: string) => {
+    const policies = Object.values(t.findResources("AWS::IAM::Policy")).filter((p) =>
+      String(p.Properties.PolicyName).startsWith(prefix),
+    );
+    expect(policies).toHaveLength(1);
+    return policies[0]?.Properties.PolicyDocument.Statement;
+  };
+  const dataTable = (t: Template) => {
+    const [id] = Object.keys(t.findResources("AWS::DynamoDB::GlobalTable")).filter((k) =>
+      k.startsWith("DataTable"),
+    );
+    return { "Fn::GetAtt": [id, "Arn"] };
+  };
+  const index = (t: Template, name: string) => ({
+    "Fn::Join": ["", [dataTable(t), `/index/${name}`]],
+  });
+
+  it("API の Lambda は、業務データのテーブル（と GSI1）の 5 操作と、提出ファイルの 3 操作だけ", () => {
+    expect(statementsOf(prod, "ApiHandler")).toEqual([
+      {
+        Action: [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:ConditionCheckItem",
+        ],
+        Effect: "Allow",
+        Resource: [dataTable(prod), index(prod, "GSI1")],
+      },
+      {
+        Action: ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+        Effect: "Allow",
+        Resource: {
+          "Fn::Join": [
+            "",
+            ["arn:", { Ref: "AWS::Partition" }, `:s3:::haccoli-submissions-${ACCOUNT}/attempts/*`],
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("期限処理の Lambda は、業務データのテーブルと GSI2 の Query・UpdateItem だけ", () => {
+    expect(statementsOf(prod, "ApiExpire")).toEqual([
+      {
+        Action: ["dynamodb:Query", "dynamodb:UpdateItem"],
+        Effect: "Allow",
+        Resource: [dataTable(prod), index(prod, "GSI2")],
+      },
+    ]);
+  });
+});
+
+describe("API の認証（docs/design.md §4.3）", () => {
+  it("JWT オーソライザーは、この User Pool が発行した、画面のアプリクライアント向けのトークンだけを通す", () => {
+    const authorizers = resourcesOf(prod, "AWS::ApiGatewayV2::Authorizer");
+    expect(authorizers).toHaveLength(1);
+    const [poolId] = Object.keys(prod.findResources("AWS::Cognito::UserPool"));
+    const [clientId] = Object.keys(prod.findResources("AWS::Cognito::UserPoolClient"));
+    expect(authorizers[0]?.Properties).toMatchObject({
+      AuthorizerType: "JWT",
+      IdentitySource: ["$request.header.Authorization"],
+      JwtConfiguration: {
+        Audience: [{ Ref: clientId }],
+        Issuer: {
+          "Fn::Join": ["", ["https://cognito-idp.ap-northeast-1.amazonaws.com/", { Ref: poolId }]],
+        },
+      },
+    });
+  });
+});
+
+describe("バケット（docs/design.md §6.2・§10）", () => {
+  it("画面・提出ファイルの両方のバケットは、非公開・SSE-S3 で、SSL でない通信を拒否する", () => {
+    for (const t of [dev, prod]) {
+      const buckets = t.findResources("AWS::S3::Bucket");
+      expect(Object.keys(buckets)).toHaveLength(2);
+      const policies = resourcesOf(t, "AWS::S3::BucketPolicy");
+      expect(policies).toHaveLength(2);
+      for (const [id, bucket] of Object.entries(buckets)) {
+        expect(bucket.Properties.PublicAccessBlockConfiguration).toEqual({
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true,
+        });
+        expect(bucket.Properties.BucketEncryption).toEqual({
+          ServerSideEncryptionConfiguration: [
+            { ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+          ],
+        });
+        const policy = policies.find((p) => p.Properties.Bucket.Ref === id);
+        expect(policy?.Properties.PolicyDocument.Statement).toContainEqual({
+          Action: "s3:*",
+          Condition: { Bool: { "aws:SecureTransport": "false" } },
+          Effect: "Deny",
+          Principal: { AWS: "*" },
+          Resource: [
+            { "Fn::GetAtt": [id, "Arn"] },
+            { "Fn::Join": ["", [{ "Fn::GetAtt": [id, "Arn"] }, "/*"]] },
+          ],
+        });
+        // 誰でも（Principal: *）に許可する Statement はない
+        for (const s of policy?.Properties.PolicyDocument.Statement ?? []) {
+          if (s.Effect === "Allow") expect(JSON.stringify(s.Principal)).not.toBe('{"AWS":"*"}');
+        }
+      }
+    }
+  });
+
+  it("画面のバケットは CloudFront の OAC（SigV4 で常に署名）からだけ読む", () => {
+    const oacs = resourcesOf(prod, "AWS::CloudFront::OriginAccessControl");
+    expect(oacs).toHaveLength(1);
+    expect(oacs[0]?.Properties.OriginAccessControlConfig).toMatchObject({
+      OriginAccessControlOriginType: "s3",
+      SigningBehavior: "always",
+      SigningProtocol: "sigv4",
+    });
+    const [oacId] = Object.keys(prod.findResources("AWS::CloudFront::OriginAccessControl"));
+    const [dist] = resourcesOf(prod, "AWS::CloudFront::Distribution");
+    const s3Origins = dist?.Properties.DistributionConfig.Origins.filter(
+      (o: { S3OriginConfig?: unknown }) => o.S3OriginConfig,
+    );
+    expect(s3Origins).toHaveLength(1);
+    expect(s3Origins[0].OriginAccessControlId).toEqual({ "Fn::GetAtt": [oacId, "Id"] });
+    // 公開の読み取り（OAI・誰でも）ではなく、このディストリビューションからの読み取りだけを許す
+    const webPolicy = resourcesOf(prod, "AWS::S3::BucketPolicy").find((p) =>
+      JSON.stringify(p.Properties.Bucket).includes("WebBucket"),
+    );
+    const read = webPolicy?.Properties.PolicyDocument.Statement.find(
+      (s: { Action: unknown }) => s.Action === "s3:GetObject",
+    );
+    expect(read?.Principal).toEqual({ Service: "cloudfront.amazonaws.com" });
+    expect(JSON.stringify(read?.Condition)).toContain("AWS:SourceArn");
+  });
+});
