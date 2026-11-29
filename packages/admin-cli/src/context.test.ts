@@ -45,13 +45,11 @@ describe("スタックの取得", () => {
   afterEach(() => cfn.reset());
 
   it("認証情報のアカウントにスタック Haccoli がなければ、確かめる点を示して止まる", async () => {
-    cfn
-      .on(DescribeStacksCommand, { StackName: "Haccoli" })
-      .rejects(
-        Object.assign(new Error("Stack with id Haccoli does not exist"), {
-          name: "ValidationError",
-        }),
-      );
+    cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).rejects(
+      Object.assign(new Error("Stack with id Haccoli does not exist"), {
+        name: "ValidationError",
+      }),
+    );
     await expect(createContext("dev")).rejects.toThrow(
       "認証情報のアカウント（リージョン ap-northeast-1）にスタック Haccoli がありません",
     );
