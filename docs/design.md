@@ -90,7 +90,7 @@ flowchart LR
     B -->|InitiateAuth / RespondToAuthChallenge| COG[Cognito User Pool<br/>Email OTP]
     COG -->|OTPメール| SES[Amazon SES]
     B -->|JWT 付き API| APIGW[API Gateway HTTP API<br/>JWT Authorizer]
-    APIGW -->|"/api/*"| L[Lambda: API<br/>候補者・採点者]
+    APIGW -->|"/api/*（/api/admin/* 以外）"| L[Lambda: API<br/>候補者・採点者]
     APIGW -->|"/api/admin/*"| LA[Lambda: 管理者 API]
     L --> DDB[(DynamoDB)]
     L -->|署名付きURL発行| S3F[(S3<br/>提出ファイル)]
@@ -177,7 +177,7 @@ sequenceDiagram
 
 ## 5. 課題定義
 
-課題は `exams/<examId>/` に置き、CLI（`exam:publish`）で DynamoDB に投入する。投入毎に `version` を採番し（最新版と同じ内容なら版を作らない）、受験はどの版で発行されたかを保持する。Phase 2 からは管理画面でも作成・編集・公開できる（§14.5）（受験中に課題を直しても既存受験に影響しない）。
+課題は `exams/<examId>/` に置き、CLI（`exam:publish`）で DynamoDB に投入する。投入毎に `version` を採番し（最新版と同じ内容なら版を作らない）、受験はどの版で発行されたかを保持する（受験中に課題を直しても既存受験に影響しない）。Phase 2 からは管理画面でも作成・編集・公開できる（§14.5）。
 
 ```
 exams/backend-2026/
@@ -483,7 +483,7 @@ npm workspaces によるモノレポ。
 ```
 haccoli/
 ├─ packages/
-│  ├─ infra/        # AWS CDK（1 環境 1 スタック。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci-<env>` スタック）
+│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Haccoli-<env>`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci-<env>` スタック）
 │  ├─ core/         # ドメインロジック（状態遷移・期限計算・課題定義スキーマ）、DynamoDB リポジトリ
 │  ├─ api/          # Lambda ハンドラ（Hono）、期限処理 Lambda
 │  ├─ web/          # React + Vite SPA
