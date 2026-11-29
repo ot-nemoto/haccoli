@@ -51,6 +51,21 @@ test.describe
       }
     });
 
+    test("自分自身は無効化できず、自分の管理者のロールは外せない", async ({ browser }) => {
+      await using s = await openPage(browser, f.webUrl, f.admin.session, "/admin/users");
+      const page = s.page;
+      await page.getByRole("combobox", { name: "ロール", exact: true }).selectOption("admin");
+      const row = page.getByRole("row").filter({ hasText: f.admin.user.email });
+      await expect(row).toContainText("（自分）");
+      await expect(row.getByRole("button", { name: "無効化" })).toHaveCount(0);
+      await row.getByRole("button", { name: "ロールを変更" }).click();
+      const roles = page.getByRole("group", { name: `${f.admin.user.name} さんのロール` });
+      await expect(roles.getByLabel("管理者", { exact: true })).toBeChecked();
+      await expect(roles.getByLabel("管理者", { exact: true })).toBeDisabled();
+      await expect(roles).toContainText("自分の管理者のロールは外せません。");
+      await roles.getByRole("button", { name: "キャンセル" }).click();
+    });
+
     test("管理者が採点者に管理者のロールを付与し、外す", async ({ browser }, testInfo) => {
       await using s = await openPage(browser, f.webUrl, f.admin.session, "/admin/users");
       const page = s.page;
