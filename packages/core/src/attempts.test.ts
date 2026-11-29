@@ -321,7 +321,7 @@ describe("submitAttempt", () => {
     const res = await submitAttempt(deps, "at1", "me");
     expect(res.unanswered).toEqual(["q1", "q3"]);
     expect(res.attempt.status).toBe("SUBMITTED");
-    // 期限・本人・状態は、この条件式だけが守る（読み込み時の事前チェックはない）
+    // 期限・状態は、この条件式だけが守る（読み込み時に確かめるのは本人だけ。条件式でも本人を確かめる）
     const input = ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input;
     expect(input?.ConditionExpression).toBe(
       "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",

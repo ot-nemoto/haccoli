@@ -28,15 +28,20 @@ describe("Markdown の表示", () => {
 
   it.each([
     ["javascript:", "[x](javascript:alert(1))"],
-    ["大文字・空白混じりの javascript:", "[x]( JaVaScRiPt:alert(1))"],
+    ["大文字混じりの javascript:", "[x](JaVaScRiPt:alert(1))"],
+    ["文字参照で書いた javascript:", "[x](&#x6A;avascript:alert(1))"],
+    ["スキームの途中にタブ（文字参照）", "[x](java&#x09;script:alert(1))"],
+    ["自動リンクのスキームの途中にタブ", "<java&#x09;script:alert(1)>"],
     ["vbscript:", "[x](vbscript:msgbox(1))"],
     ["data:", "[x](data:text/html,<script>alert(1)</script>)"],
     ["画像の javascript:", "![x](javascript:alert(1))"],
     ["自動リンク", "<javascript:alert(1)>"],
   ])("%s の URL はリンク・画像の URL にしない", (_, text) => {
     const html = render(text);
-    // リンク・画像の URL として出さない（表示される文字として残るのは害がない）
-    expect(html).not.toMatch(/(href|src)="[^"]*(javascript|vbscript|data):/i);
+    // リンク・画像の URL は空にする（表示される文字として残るのは害がない）。スキームの途中の
+    // 空白・文字参照でもすり抜けないよう、属性の値が空か http(s) であることを確かめる
+    const urls = [...html.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
+    for (const url of urls) expect(url === "" || /^https?:\/\//i.test(url ?? "")).toBe(true);
     expect(html).not.toMatch(/<script/i);
   });
 

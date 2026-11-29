@@ -78,6 +78,7 @@ describe("confirmAlways（取り返しのつかない操作）", () => {
   it("yes なら続け、-y なら聞かない", async () => {
     io.answer = "yes";
     await confirmAlways(ctx("dev"), "削除します。", false);
+    expect(io.question).toHaveBeenCalledWith("[dev] 削除します。 よろしいですか？ (yes/no): ");
     io.question.mockClear();
     await confirmAlways(ctx("prod"), "削除します。", true);
     expect(io.question).not.toHaveBeenCalled();
