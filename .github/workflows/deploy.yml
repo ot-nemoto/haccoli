@@ -74,8 +74,13 @@ jobs:
           aws-region: ${{ env.HACCOLI_REGION }}
 
       - name: CDK deploy
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+        # デプロイ先のアカウントは、引き受けたロールのアカウント。ロールは GitHub の Environment
+        # ごとにしか信頼しない（Haccoli-ci）ので、環境とアカウントの組み合わせはここで決まる
         run: >-
-          npm run cdk -- deploy "Haccoli-$ENV_NAME"
+          HACCOLI_ACCOUNT_ID="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
+          npm run cdk -- deploy Haccoli
           -c env="$ENV_NAME"
           --require-approval never
           --outputs-file cdk-outputs.json
@@ -84,10 +89,10 @@ jobs:
         name: Show outputs
         working-directory: packages/infra
         run: |
-          url=$(jq -r --arg s "Haccoli-$ENV_NAME" '.[$s].WebUrl' cdk-outputs.json)
+          url=$(jq -r '.Haccoli.WebUrl' cdk-outputs.json)
           echo "web_url=$url" >> "$GITHUB_OUTPUT"
           {
-            echo "### Haccoli-$ENV_NAME"
+            echo "### Haccoli（$ENV_NAME）"
             echo ""
             echo "| | URL |"
             echo "|---|---|"

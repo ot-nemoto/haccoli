@@ -11,7 +11,7 @@ import { SES_BOUNCE_RATE_THRESHOLD, SES_COMPLAINT_RATE_THRESHOLD } from "../lib/
 function synth(config: EnvConfig): Template {
   const distDir = mkdtempSync(join(tmpdir(), "haccoli-web-"));
   writeFileSync(join(distDir, "index.html"), "<!doctype html>");
-  const stack = new HaccoliStack(new App(), `Haccoli-${config.envName}`, {
+  const stack = new HaccoliStack(new App(), "Haccoli", {
     env: { account: "123456789012", region: "ap-northeast-1" },
     webDistDir: distDir,
     config,
@@ -39,11 +39,11 @@ describe("監視（prod）", () => {
       .map((a) => a.Properties.AlarmName)
       .sort();
     expect(names).toEqual([
-      "haccoli-prod-admin-lambda-errors",
-      "haccoli-prod-api-5xx",
-      "haccoli-prod-api-lambda-errors",
-      "haccoli-prod-ses-bounce-rate",
-      "haccoli-prod-ses-complaint-rate",
+      "haccoli-admin-lambda-errors",
+      "haccoli-api-5xx",
+      "haccoli-api-lambda-errors",
+      "haccoli-ses-bounce-rate",
+      "haccoli-ses-complaint-rate",
     ]);
   });
 
@@ -99,7 +99,7 @@ describe("監視（prod）", () => {
 });
 
 describe("監視（SNS のポリシー）", () => {
-  it("SSL 必須にしつつ、自アカウントの CloudWatch アラームからの発行を許可する", () => {
+  it("SSL 必須にしつつ、このアカウントの CloudWatch アラームからの発行を許可する", () => {
     prod.hasResourceProperties("AWS::SNS::TopicPolicy", {
       PolicyDocument: {
         Statement: Match.arrayWith([
@@ -118,6 +118,17 @@ describe("監視（SNS のポリシー）", () => {
         ]),
       },
     });
+  });
+
+  it("発行を許すのは、このスタックの 5 つのアラームだけ（共用のアカウントの haccoli- で始まる別のアラームは除く）", () => {
+    const [policy] = Object.values(prod.findResources("AWS::SNS::TopicPolicy"));
+    const allow = policy?.Properties.PolicyDocument.Statement.find(
+      (st: { Sid?: string }) => st.Sid === "AllowCloudWatchAlarms",
+    );
+    expect(allow.Condition).not.toHaveProperty("ArnLike");
+    const arns = allow.Condition.ArnEquals["aws:SourceArn"] as { "Fn::GetAtt": string[] }[];
+    const alarmIds = Object.keys(prod.findResources("AWS::CloudWatch::Alarm")).sort();
+    expect(arns.map((a) => a["Fn::GetAtt"][0]).sort()).toEqual(alarmIds);
   });
 });
 

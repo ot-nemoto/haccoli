@@ -14,7 +14,8 @@ export interface HaccoliStackProps extends StackProps {
 }
 
 /**
- * MVP は 1 環境 1 スタック（スタック間参照の煩雑さを避ける）。
+ * MVP は 1 環境 1 スタック（スタック間参照の煩雑さを避ける）。環境は AWS アカウントで分け、
+ * スタック名（Haccoli）とリソース名はどのアカウントでも同じにする。
  * 出力名は admin-cli が参照するため変更しないこと。
  */
 export class HaccoliStack extends Stack {
@@ -29,14 +30,14 @@ export class HaccoliStack extends Stack {
       webClient: auth.webClient,
       table: data.table,
       auditTable: data.auditTable,
-      submissionsBucketName: submissionsBucketName(this, props.config.envName),
+      submissionsBucketName: submissionsBucketName(this),
     });
     const web = new Web(this, "Web", {
       distDir: props.webDistDir,
       connectSources: [
         `https://cognito-idp.${this.region}.amazonaws.com`,
         // 提出ファイルはブラウザから S3 へ直接アップロードする
-        Storage.endpoint(this, props.config.envName),
+        Storage.endpoint(this),
       ],
       apiOriginDomain: api.originDomain,
       runtimeConfig: {
@@ -58,7 +59,6 @@ export class HaccoliStack extends Stack {
     if (props.config.envName === "prod") {
       if (!props.config.alarmEmail) throw new Error("prod には alarmEmail が必要です");
       new Monitoring(this, "Monitoring", {
-        envName: props.config.envName,
         alarmEmail: props.config.alarmEmail,
         httpApi: api.httpApi,
         apiFunction: api.handler,
@@ -75,5 +75,7 @@ export class HaccoliStack extends Stack {
     new CfnOutput(this, "ExpireFunctionName", { value: api.expireFunction.functionName });
     new CfnOutput(this, "SubmissionsBucket", { value: storage.submissions.bucketName });
     new CfnOutput(this, "WebUrl", { value: webOrigin });
+    // スタック名はどのアカウントでも同じなので、CLI・E2E はこの出力で環境を取り違えていないか確かめる
+    new CfnOutput(this, "EnvName", { value: props.config.envName });
   }
 }

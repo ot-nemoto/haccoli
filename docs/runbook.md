@@ -24,10 +24,11 @@ npm run admin -- -e <env> <command> [options]
 
 - prod に対する変更操作では、実行前に確認を求められます。`-y` で省略できますが、通常は付けません。
 - `user:purge` は dev でも確認を求めます（`-y` で省略できますが、元に戻せない操作なので付けません）。
+- dev と prod は別の AWS アカウントにあり、スタック名（`Haccoli`）・リソース名はどちらも同じです。どちらを操作するかは認証情報（`AWS_PROFILE` など）のアカウントで決まります。`-e` とそのアカウントのスタックの環境が違うときは、CLI は何もせずに止まります。
 - 画面の URL（`WebUrl`）は、デプロイジョブのサマリーか、次のコマンドで確かめます。
 
 ```bash
-aws cloudformation describe-stacks --stack-name Haccoli-<env> \
+aws cloudformation describe-stacks --stack-name Haccoli \
   --query "Stacks[0].Outputs[?OutputKey=='WebUrl'].OutputValue" --output text
 ```
 
@@ -245,13 +246,13 @@ npm run admin -- -e <env> audit:list --month 2026-11 --action attempt.issue
 
 prod には次の 5 つのアラームがあります。発生時と復旧時に、`HACCOLI_ALARM_EMAIL` のアドレスへ SNS からメールが届きます。dev にはアラームがないので、CloudWatch Logs で確かめます。
 
-| アラーム                           | 条件                                              | 影響                                                 |
-| ---------------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
-| `haccoli-prod-api-5xx`             | API の 5xx が 5 分間に 1 件以上                   | 候補者が受験・提出できない可能性                     |
-| `haccoli-prod-api-lambda-errors`   | API の Lambda のエラーが 5 分間に 1 件以上        | 同上（例外・タイムアウト）                           |
-| `haccoli-prod-admin-lambda-errors` | 管理者 API の Lambda のエラーが 5 分間に 1 件以上 | 管理画面の操作が失敗する可能性（例外・タイムアウト） |
-| `haccoli-prod-ses-bounce-rate`     | SES のバウンス率が 4% 以上                        | 5% で審査、10% で送信停止（全員ログイン不可）        |
-| `haccoli-prod-ses-complaint-rate`  | SES の苦情率が 0.08% 以上                         | 0.1% で審査、0.5% で送信停止                         |
+| アラーム                      | 条件                                              | 影響                                                 |
+| ----------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
+| `haccoli-api-5xx`             | API の 5xx が 5 分間に 1 件以上                   | 候補者が受験・提出できない可能性                     |
+| `haccoli-api-lambda-errors`   | API の Lambda のエラーが 5 分間に 1 件以上        | 同上（例外・タイムアウト）                           |
+| `haccoli-admin-lambda-errors` | 管理者 API の Lambda のエラーが 5 分間に 1 件以上 | 管理画面の操作が失敗する可能性（例外・タイムアウト） |
+| `haccoli-ses-bounce-rate`     | SES のバウンス率が 4% 以上                        | 5% で審査、10% で送信停止（全員ログイン不可）        |
+| `haccoli-ses-complaint-rate`  | SES の苦情率が 0.08% 以上                         | 0.1% で審査、0.5% で送信停止                         |
 
 ### 3.1 共通
 
@@ -263,11 +264,11 @@ prod には次の 5 つのアラームがあります。発生時と復旧時に
 
 API の 1 回の失敗で、2 つのアラーム（5xx と Lambda のエラー）が同時に鳴ることがあります。まとめて 1 件として対応します。
 
-1. API の Lambda のロググループを調べます。`haccoli-prod-admin-lambda-errors` のとき、または 5xx のルートが `/api/admin/` で始まるときは、管理者 API の Lambda（出力 `AdminApiFunctionName`）を調べます。
+1. API の Lambda のロググループを調べます。`haccoli-admin-lambda-errors` のとき、または 5xx のルートが `/api/admin/` で始まるときは、管理者 API の Lambda（出力 `AdminApiFunctionName`）を調べます。
 
    ```bash
    # 管理者 API のときは ApiFunctionName を AdminApiFunctionName にする
-   fn=$(aws cloudformation describe-stacks --stack-name Haccoli-prod \
+   fn=$(aws cloudformation describe-stacks --stack-name Haccoli \
      --query "Stacks[0].Outputs[?OutputKey=='ApiFunctionName'].OutputValue" --output text)
    aws lambda get-function-configuration --function-name "$fn" \
      --query LoggingConfig.LogGroup --output text
@@ -393,8 +394,10 @@ prod は dev とは別の AWS アカウントに作ります。初回に 1 回�
 
 ```bash
 npm ci
+# デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
+export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
 npm run cdk -- bootstrap aws://<PROD_ACCOUNT_ID>/ap-northeast-1   # 別のリージョンにする場合は、そのリージョンを指定し HACCOLI_REGION も設定する
-npm run cdk -- deploy Haccoli-ci-prod -c env=prod -c ci=true
+npm run cdk -- deploy Haccoli-ci -c env=prod -c ci=true
 # 出力 DeployRoleArn を控える
 ```
 
@@ -428,7 +431,7 @@ npm run cdk -- deploy Haccoli-ci-prod -c env=prod -c ci=true
 3. アラームを一時的に発生状態にして、通知が届くことを確かめます。数分後に実際の値で再評価され、OK に戻ります。
 
    ```bash
-   aws cloudwatch set-alarm-state --alarm-name haccoli-prod-api-5xx \
+   aws cloudwatch set-alarm-state --alarm-name haccoli-api-5xx \
      --state-value ALARM --state-reason "通知の確認"
    ```
 

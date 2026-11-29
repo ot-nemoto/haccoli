@@ -168,7 +168,7 @@ export class Api extends Construct {
     });
 
     this.httpApi = new apigw.HttpApi(this, "HttpApi", {
-      apiName: `haccoli-${props.config.envName}`,
+      apiName: "haccoli",
       description: "haccoli API (called via CloudFront /api/*)",
     });
     this.httpApi.addRoutes({

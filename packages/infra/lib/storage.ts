@@ -6,8 +6,8 @@ import type { EnvConfig } from "./config.js";
  * 提出ファイルのバケット名。CloudFront の CSP と API の権限から参照するため、
  * リソースに依存しない固定の名前にする（循環参照の回避）。
  */
-export function submissionsBucketName(scope: Construct, envName: string): string {
-  return `haccoli-${envName}-submissions-${Stack.of(scope).account}`;
+export function submissionsBucketName(scope: Construct): string {
+  return `haccoli-submissions-${Stack.of(scope).account}`;
 }
 
 export interface StorageProps {
@@ -25,7 +25,7 @@ export class Storage extends Construct {
     const isProd = props.config.envName === "prod";
 
     this.submissions = new s3.Bucket(this, "Submissions", {
-      bucketName: submissionsBucketName(this, props.config.envName),
+      bucketName: submissionsBucketName(this),
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -53,8 +53,8 @@ export class Storage extends Construct {
   }
 
   /** ブラウザがアップロード先として接続するエンドポイント（CSP の connect-src） */
-  static endpoint(scope: Construct, envName: string): string {
+  static endpoint(scope: Construct): string {
     // CSP をトークンを含まない文字列にするため、Cognito と同様に amazonaws.com を直接書く
-    return `https://${submissionsBucketName(scope, envName)}.s3.${Stack.of(scope).region}.amazonaws.com`;
+    return `https://${submissionsBucketName(scope)}.s3.${Stack.of(scope).region}.amazonaws.com`;
   }
 }
