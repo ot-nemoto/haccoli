@@ -235,7 +235,7 @@ exams/backend-2026/
 
 ## 6. データモデル（DynamoDB シングルテーブル）
 
-テーブル名: `haccoli-<env>`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
+テーブル名: `haccoli`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
 
 ### 6.1 エンティティ
 
@@ -263,7 +263,7 @@ erDiagram
 | AuditLog（Phase 2）  | `AUDIT#<yyyymm>`      | `<timestamp>#<uuid>`                        | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                                                                                                |                                                                                     |
 
 - 受験 1 件に回答・割り当て・採点を同一 PK でぶら下げ、1 クエリで全体を取得
-- 監査ログ（AuditLog）だけは別のテーブル（`haccoli-<env>-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
+- 監査ログ（AuditLog）だけは別のテーブル（`haccoli-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
 - 課題定義は 1 版 1 アイテム（400KB 制約内に収まる想定。超える場合は本文を S3 に逃がす）
 - 採点者向けレスポンスは **candidateName のみ**を返し、email は返さない（API のレスポンス型で email を持たない専用 DTO を定義して漏洩を防ぐ）
 - Grade は「問題ごとの点数＋コメント」の汎用構造にとどめ、集計ルールは別途検討後に追加
@@ -383,7 +383,7 @@ stateDiagram-v2
 | `audit:list [--month YYYY-MM] [--action]`                                              | 監査ログの一覧（Phase 2。§14.4）                                                               |
 | `web:config`                                                                           | ローカルの SPA 用の設定ファイル（`packages/web/public/config.json`）を生成                     |
 
-- （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `haccoli-<env>-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
+- （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `haccoli-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
 - 本番操作時は確認プロンプトを出す
 
 ---
@@ -420,7 +420,7 @@ stateDiagram-v2
 | データ保護     | DynamoDB 暗号化（既定）・PITR 有効、S3 暗号化・パブリックブロック・OAC                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ログ           | 構造化ログ（操作者 sub・操作・対象 ID）。個人情報・回答本文はログに出さない                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 監視           | **最小構成・prod のみ**：① API 5xx / Lambda エラー（候補者が受験・提出できない障害の検知。Lambda は候補者・採点者の API と管理者 API の 2 つ）② SES バウンス率・苦情率（送信停止による全員ログイン不可の予防）。CloudWatch アラーム → SNS → メール通知（発生時と復旧時）。① は API 5xx と Lambda Errors のそれぞれ 5 分間に 1 件以上、② はバウンス率 4%・苦情率 0.08% 以上（AWS の審査の目安 5%・0.1% の手前）。通知先はデプロイ時に `-c alarmEmail` または `HACCOLI_ALARM_EMAIL` で指定する。dev はアラームなし（CloudWatch Logs で確認） |
-| 環境           | `dev` / `prod` の 2 環境（AWS アカウント分離を推奨）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 環境           | `dev` / `prod` の 2 環境。AWS アカウントで分け、スタック名（`Haccoli` / `Haccoli-ci`）・リソース名は環境名を付けずどちらも同じにする（デプロイ・CLI の環境名は `-c env` / `-e` で指定し、スタックの出力 `EnvName` と違えば CLI は止まる）                                                                                                                                                                                                                                                                                                  |
 | デプロイ       | GitHub Actions（OIDC で AWS ロールを引き受け、アクセスキーは保持しない）。`develop` → dev、`main` → prod。当面は CloudFront 既定ドメインで公開                                                                                                                                                                                                                                                                                                                                                                                             |     |
 | 個人情報       | 不採用者データの保持期間を決め、`user:purge` で削除                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -483,7 +483,7 @@ npm workspaces によるモノレポ。
 ```
 haccoli/
 ├─ packages/
-│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Haccoli-<env>`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci-<env>` スタック）
+│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Haccoli`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci` スタック）
 │  ├─ core/         # ドメインロジック（状態遷移・期限計算・課題定義スキーマ）、DynamoDB リポジトリ
 │  ├─ api/          # Lambda ハンドラ（Hono）、期限処理 Lambda
 │  ├─ web/          # React + Vite SPA
@@ -585,7 +585,7 @@ Step 7 で実装した（管理画面〈Step 8〉より先。§8 で後続フェ
 
 | 項目     | 内容                                                                                                                                                                                                                 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| テーブル | 業務データと別のテーブル `haccoli-<env>-audit`（PITR を有効、prod は削除保護・RETAIN）                                                                                                                               |
+| テーブル | 業務データと別のテーブル `haccoli-audit`（PITR を有効、prod は削除保護・RETAIN）                                                                                                                                     |
 | キー     | PK `AUDIT#<yyyymm>`（JST の年月）、SK `<timestamp>#<uuid>`                                                                                                                                                           |
 | 実行者   | 管理者は `sub`・氏名、スーパー管理者は IAM のプリンシパル（`sts:GetCallerIdentity` の ARN）                                                                                                                          |
 | 操作     | `user.add`・`user.roles`・`user.disable`・`user.purge`・`user.migrate-roles`・`exam.publish`・`attempt.issue`・`attempt.extend`・`attempt.cancel`・`attempt.assign`・`result.export`（Step 9 で `exam.save` を追加） |

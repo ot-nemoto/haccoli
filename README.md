@@ -85,11 +85,13 @@ SES がサンドボックスの間は **受信者のアドレスも検証が必�
 ```bash
 npm ci
 npm run cdk -- bootstrap aws://<ACCOUNT_ID>/ap-northeast-1
-npm run cdk -- deploy Haccoli-ci-dev -c env=dev -c ci=true
+npm run cdk -- deploy Haccoli-ci -c env=dev -c ci=true
 # 出力 DeployRoleArn を控える
 ```
 
-同じ AWS アカウントに GitHub の OIDC プロバイダが既にある場合（例: prod を同一アカウントに作る 2 回目）は
+dev と prod は別の AWS アカウントに作り、スタック名（`Haccoli` / `Haccoli-ci`）とリソース名はどちらも同じにする。デプロイ先のアカウントは認証情報で決まり、`-c env` で環境の設定（dev / prod）を選ぶ（`-c env` は必須）。
+
+AWS アカウントに GitHub の OIDC プロバイダが既にある場合（例: 他のシステムと共用している dev のアカウント）は
 `-c oidcProviderArn=arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付ける。
 
 #### 3. GitHub の Environment を設定する
@@ -126,13 +128,15 @@ npm run admin -- -e dev candidate:list
 
 ```bash
 export HACCOLI_FROM_EMAIL=sender@example.com
-npm run deploy -- Haccoli-dev -c env=dev
+# 認証情報が dev のアカウントであることを確かめてから実行する
+npm run deploy -- Haccoli -c env=dev
 
 # prod はアラームの通知先も必須
 export HACCOLI_ALARM_EMAIL=ops@example.com
 # 送信元をドメイン単位で認証している場合は、ドメインも必ず指定する（指定しないとアドレスの ID に切り替わる）
 export HACCOLI_SES_VERIFIED_DOMAIN=recruit.example.co.jp
-npm run deploy -- Haccoli-prod -c env=prod
+# 認証情報が prod のアカウントであることを確かめてから実行する
+npm run deploy -- Haccoli -c env=prod
 ```
 
 prod の初回デプロイ後、通知先に SNS の確認メールが届く。リンクを承認するまでアラームは通知されない。
