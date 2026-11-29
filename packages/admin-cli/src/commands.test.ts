@@ -1,9 +1,14 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "./context.js";
 
 /**
- * CLI の確認（docs/runbook.md 1 章）。prod の変更操作は確認し、取り返しのつかない操作（user:purge）は
- * dev でも確認する。-y で省略できる。確認で yes 以外を答えたら、何もしないで止まる
+ * CLI のコマンド（docs/runbook.md）。main.ts を実際に動かし、core の変更処理とスタックの読み込みだけを
+ * 差し替える。確認：prod の変更操作は確認し、取り返しのつかない操作（user:purge）は dev でも確認する。
+ * -y で省略できる。確認で yes 以外を答えたら、何もしないで止まる
  */
 const io = vi.hoisted(() => ({ answer: "", question: vi.fn(), close: vi.fn() }));
 vi.mock("node:readline/promises", () => ({
@@ -20,20 +25,17 @@ const core = vi.hoisted(() => ({
   disableUser: vi.fn(),
   registerUser: vi.fn(),
   findUserByEmail: vi.fn(),
+  addRole: vi.fn(),
+  exportResultsCsv: vi.fn(),
+  publishExam: vi.fn(),
+  listAttempts: vi.fn(),
 }));
 vi.mock("@haccoli/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@haccoli/core")>()),
   ...core,
 }));
-vi.mock("./context.js", () => ({
-  createContext: async (env: string) => ({
-    env,
-    region: "ap-northeast-1",
-    outputs: { SubmissionsBucket: "b", WebUrl: "https://example.cloudfront.net" },
-    deps: {},
-    s3: {},
-  }),
-}));
+const cli = vi.hoisted(() => ({ createContext: vi.fn() }));
+vi.mock("./context.js", () => ({ createContext: cli.createContext }));
 
 const { confirmAlways, confirmIfProd } = await import("./confirm.js");
 const ctx = (env: "dev" | "prod") => ({ env }) as Context;
@@ -93,6 +95,13 @@ describe("コマンドと確認のつながり", () => {
   beforeEach(() => {
     vi.resetModules();
     for (const f of Object.values(core)) f.mockReset();
+    cli.createContext.mockReset().mockImplementation(async (env: string) => ({
+      env,
+      region: "ap-northeast-1",
+      outputs: { SubmissionsBucket: "b", WebUrl: "https://example.cloudfront.net" },
+      deps: {},
+      s3: {},
+    }));
     core.planPurge.mockResolvedValue({
       user: { sub: "s", name: "候補", email: "c@example.com" },
       attempts: [],
@@ -256,6 +265,123 @@ describe("コマンドと確認のつながり", () => {
       expect(exit).not.toHaveBeenCalled();
       expect(core.disableUser).toHaveBeenCalledWith(expect.anything(), {
         email: "off@example.com",
+      });
+    });
+  });
+
+  describe("そのほかのコマンド", () => {
+    it("exam:publish --dry-run は検証だけで、スタックにも接続せず、投入しない", async () => {
+      const dir = fileURLToPath(new URL("../../../exams/sample-2026", import.meta.url));
+      let printed = false;
+      vi.mocked(console.log).mockImplementation((m: unknown) => {
+        if (String(m).startsWith("検証 OK")) printed = true;
+      });
+      await run(() => printed, "-e", "prod", "exam:publish", "--dir", dir, "--dry-run");
+      // 検証のあと、ほかの処理が走らないことを確かめるため、少し待つ
+      await new Promise((r) => setTimeout(r, 50));
+      expect(exit).not.toHaveBeenCalled();
+      expect(cli.createContext).not.toHaveBeenCalled();
+      expect(core.publishExam).not.toHaveBeenCalled();
+    });
+
+    it("attempt:list --status の不正な値は、スタックに接続せずに止まる", async () => {
+      await run(() => false, "-e", "dev", "attempt:list", "--status", "DONE");
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("--status は NOT_STARTED"));
+      expect(cli.createContext).not.toHaveBeenCalled();
+      expect(core.listAttempts).not.toHaveBeenCalled();
+    });
+
+    describe("result:export のファイル（個人情報を含む）", () => {
+      let dir: string;
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "haccoli-cli-"));
+        core.exportResultsCsv.mockResolvedValue({ csv: "\uFEFFa,b\r\n", rows: 1 });
+      });
+      afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+      it.each([
+        ["新しく作る", false],
+        ["既にある（誰でも読める権限）ファイルを上書きする", true],
+      ])("%s場合も、所有者だけが読み書きできる（600）", async (_, exists) => {
+        const out = join(dir, "results.csv");
+        if (exists) {
+          writeFileSync(out, "old");
+          chmodSync(out, 0o644);
+        }
+        await run(
+          () => core.exportResultsCsv.mock.calls.length > 0 && readFileSync(out, "utf8") !== "old",
+          "-e",
+          "dev",
+          "result:export",
+          "--exam",
+          "ex",
+          "--out",
+          out,
+        );
+        expect(statSync(out).mode & 0o777).toBe(0o600);
+        expect(readFileSync(out, "utf8")).toBe("\uFEFFa,b\r\n");
+      });
+    });
+
+    describe("admin:add・grader:add（登録済みの職員にはロールを付ける）", () => {
+      beforeEach(() => {
+        core.addRole.mockImplementation(
+          async (_d: unknown, i: { email: string; role: string }) => ({
+            ...users[i.email],
+            roles: [...(users[i.email]?.roles ?? []), i.role],
+          }),
+        );
+      });
+
+      it("登録済みならロールを付け、新しく登録しない（--name は使わない）", async () => {
+        await run(
+          () => core.addRole.mock.calls.length > 0,
+          "-e",
+          "dev",
+          "grader:add",
+          "--email",
+          "admin@example.com",
+          "--name",
+          "別名",
+        );
+        expect(core.addRole).toHaveBeenCalledWith(expect.anything(), {
+          email: "admin@example.com",
+          role: "grader",
+        });
+        expect(core.registerUser).not.toHaveBeenCalled();
+      });
+
+      it("無効化済みの利用者には付けない", async () => {
+        await run(() => false, "-e", "dev", "admin:add", "--email", "off@example.com");
+        expect(exit).toHaveBeenCalledWith(1);
+        expect(error).toHaveBeenCalledWith("エラー: 無効化された利用者です: off@example.com");
+        expect(core.addRole).not.toHaveBeenCalled();
+      });
+
+      it("未登録なら --name が必要で、なければ登録しない。あれば登録する", async () => {
+        await run(() => false, "-e", "dev", "admin:add", "--email", "new@example.com");
+        expect(exit).toHaveBeenCalledWith(1);
+        expect(error).toHaveBeenCalledWith("エラー: 新規登録には --name が必要です");
+        expect(core.registerUser).not.toHaveBeenCalled();
+
+        exit.mockClear();
+        vi.resetModules();
+        await run(
+          () => core.registerUser.mock.calls.length > 0,
+          "-e",
+          "dev",
+          "admin:add",
+          "--email",
+          "new@example.com",
+          "--name",
+          "新しい 管理者",
+        );
+        expect(core.registerUser).toHaveBeenCalledWith(expect.anything(), {
+          email: "new@example.com",
+          name: "新しい 管理者",
+          roles: ["admin"],
+        });
       });
     });
   });
