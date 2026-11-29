@@ -67,7 +67,13 @@ test.describe
       const text = s.page.getByRole("textbox", { name: "問 1 の回答" });
       await expect(text).toHaveValue(answer);
       await expect(text).not.toBeEditable();
-      await expect(s.page.getByRole("radio").first()).toBeDisabled();
+      // すべての問題の入力を止める（記述・選択・ファイル）
+      for (const box of await s.page.getByRole("textbox").all())
+        await expect(box).not.toBeEditable();
+      const choices = s.page.locator("input[type=radio], input[type=checkbox]");
+      expect(await choices.count()).toBeGreaterThan(0);
+      for (const choice of await choices.all()) await expect(choice).toBeDisabled();
+      await expect(s.page.locator("input[type=file]")).toHaveCount(0);
       await expect(s.page.getByRole("button", { name: "提出する" })).toHaveCount(0);
       await expect(s.page.getByRole("button", { name: "すべて保存" })).toHaveCount(0);
     });
@@ -96,7 +102,8 @@ test.describe
         [f.grader.session, `/exam/${f.attemptId}`, "/login"],
       ] as const) {
         await using s = await open(browser, session, path);
-        await expect(s.page, `${path}`).toHaveURL(new RegExp(`${login}$`));
+        // パス全体で比べる（/login で終わるかでは、/grader/login と区別できない）
+        await expect.poll(() => new URL(s.page.url()).pathname, { message: path }).toBe(login);
       }
     });
   });

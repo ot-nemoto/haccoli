@@ -217,15 +217,25 @@ test.describe
       const page = s.page;
       const intro = page.getByLabel("冒頭説明（Markdown）");
       await intro.fill("閉じる前の変更");
-      let kind = "";
-      page.once("dialog", (d) => {
-        kind = d.type();
-        void d.dismiss();
-      });
-      // beforeunload を実行して閉じる。取りやめたので閉じない
+      /** beforeunload のダイアログが出たら取りやめ、その種類を返す */
+      const dismissed = () =>
+        new Promise<string>((resolve) =>
+          page.once("dialog", (d) => void d.dismiss().then(() => resolve(d.type()))),
+        );
+
+      // 閉じる：取りやめたので閉じない
+      let dialog = dismissed();
       await page.close({ runBeforeUnload: true });
-      await expect.poll(() => kind).toBe("beforeunload");
+      expect(await dialog).toBe("beforeunload");
       expect(page.isClosed()).toBe(false);
+      await expect(intro).toHaveValue("閉じる前の変更");
+
+      // 再読み込み：取りやめたので読み直さない（page.reload は移動を待つため、画面から読み直す）
+      dialog = dismissed();
+      await page.evaluate(() => {
+        window.location.reload();
+      });
+      expect(await dialog).toBe("beforeunload");
       await expect(intro).toHaveValue("閉じる前の変更");
     });
 
