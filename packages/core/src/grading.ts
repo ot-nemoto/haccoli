@@ -62,10 +62,11 @@ export async function assignGraders(
   // 書き込みの条件に使う、保存されている状態と割り当て数（同時実行の検出用）
   let storedStatus = bundle.attempt.status;
   let assignmentCount = bundle.assignments.length;
+  let assignedSubs = new Set(bundle.assignments.map((a) => a.graderSub));
   const assigned: UserProfile[] = [];
   const skipped: UserProfile[] = [];
   for (const grader of graders) {
-    if (bundle.assignments.some((a) => a.graderSub === grader.sub)) {
+    if (assignedSubs.has(grader.sub)) {
       skipped.push(grader);
       continue;
     }
@@ -134,7 +135,18 @@ export async function assignGraders(
     } catch (e) {
       const reasons = transactionFailureCodes(e);
       if (reasons?.[0] === "ConditionalCheckFailed") {
+        // 別の操作で同じ採点者が先に割り当てられた。その操作で状態と割り当て数も変わっているので、
+        // 読み直してから残りの採点者を割り当てる（読み直さないと、残りが割り当て数の条件で失敗する）
         skipped.push(grader);
+        const latest = await getAttemptBundle(deps, input.attemptId);
+        if (!latest) throw notFound();
+        const latestStatus = effectiveStatus(latest.attempt, nowOf(deps));
+        if (latestStatus === "EXPIRED" || latestStatus === "CANCELED") {
+          throw new StateError("INVALID", `${latestStatus} の受験には採点者を割り当てられません`);
+        }
+        storedStatus = latest.attempt.status;
+        assignmentCount = latest.assignments.length;
+        assignedSubs = new Set(latest.assignments.map((a) => a.graderSub));
         continue;
       }
       if (reasons?.[1] === "ConditionalCheckFailed") {

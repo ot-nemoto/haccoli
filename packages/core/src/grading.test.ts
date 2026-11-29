@@ -201,6 +201,94 @@ describe("assignGraders", () => {
     expect(res.skipped.map((g) => g.sub)).toEqual(["g1"]);
   });
 
+  it("まとめて割り当てる途中で 1 人が別の操作で割り当てられても、読み直して残りを割り当てる", async () => {
+    const g = (sub: string) => ({ ...grader, sub, email: `${sub}@example.com` });
+    for (const sub of ["g1", "g2", "g3"]) {
+      ddbMock
+        .on(QueryCommand, {
+          IndexName: "GSI1",
+          ExpressionAttributeValues: { ":pk": `EMAIL#${sub}@example.com` },
+        })
+        .resolves({ Items: [g(sub)] });
+    }
+    withBundle();
+    let call = 0;
+    ddbMock.on(TransactWriteCommand).callsFake(() => {
+      call += 1;
+      if (call !== 2) return {};
+      // 2 人目（g2）は、別の操作が先に割り当てた（割り当て数は 1 → 2 → 3 になっている）
+      withBundle({}, [assignment("g1"), assignment("g2"), assignment("gx")]);
+      throw txCanceled(["ConditionalCheckFailed", "None", "None"]);
+    });
+    const res = await assignGraders(deps, {
+      attemptId: "at1",
+      graderEmails: ["g1@example.com", "g2@example.com", "g3@example.com"],
+    });
+    expect(res.assigned.map((u) => u.sub)).toEqual(["g1", "g3"]);
+    expect(res.skipped.map((u) => u.sub)).toEqual(["g2"]);
+    const calls = ddbMock.commandCalls(TransactWriteCommand);
+    expect(calls).toHaveLength(3);
+    // 3 人目は、読み直した割り当て数を条件にする
+    expect(calls[2]?.args[0].input.TransactItems?.[1]?.Update?.ExpressionAttributeValues).toEqual({
+      ":cur": "SUBMITTED",
+      ":prev": 3,
+      ":count": 4,
+    });
+  });
+
+  describe("まとめて割り当てる途中で読み直したとき", () => {
+    const g = (sub: string) => ({ ...grader, sub, email: `${sub}@example.com` });
+    const withGraders = (...subs: string[]) => {
+      for (const sub of subs) {
+        ddbMock
+          .on(QueryCommand, {
+            IndexName: "GSI1",
+            ExpressionAttributeValues: { ":pk": `EMAIL#${sub}@example.com` },
+          })
+          .resolves({ Items: [g(sub)] });
+      }
+    };
+    const emails = (...subs: string[]) => subs.map((sub) => `${sub}@example.com`);
+
+    it("取消・期限切れになっていたら、残りを割り当てない", async () => {
+      withGraders("g1", "g2", "g3");
+      for (const latest of [
+        { status: "CANCELED" as const },
+        { status: "IN_PROGRESS" as const, deadlineAt: "2026-11-21T14:59:59.999Z" },
+      ]) {
+        ddbMock.resetHistory();
+        withBundle({ status: "IN_PROGRESS" });
+        let call = 0;
+        ddbMock.on(TransactWriteCommand).callsFake(() => {
+          call += 1;
+          if (call !== 2) return {};
+          withBundle(latest, [assignment("g1"), assignment("g2")]);
+          throw txCanceled(["ConditionalCheckFailed", "None", "None"]);
+        });
+        await expect(
+          assignGraders(deps, { attemptId: "at1", graderEmails: emails("g1", "g2", "g3") }),
+        ).rejects.toMatchObject({ reason: "INVALID" });
+        expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(2);
+      }
+    });
+
+    it("読み直した割り当てで、別の操作が先に割り当てた残りの採点者は書かずに skipped", async () => {
+      withGraders("g1", "g2", "g3");
+      withBundle();
+      ddbMock.on(TransactWriteCommand).callsFake(() => {
+        withBundle({}, [assignment("g1"), assignment("g2"), assignment("g3")]);
+        throw txCanceled(["ConditionalCheckFailed", "None", "None"]);
+      });
+      const res = await assignGraders(deps, {
+        attemptId: "at1",
+        graderEmails: emails("g1", "g2", "g3"),
+      });
+      expect(res.assigned).toEqual([]);
+      expect(res.skipped.map((u) => u.sub)).toEqual(["g1", "g2", "g3"]);
+      expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(1);
+    });
+  });
+
   it("書き込み時に受験の状態・割り当て数が変わっていたら StateError", async () => {
     withBundle();
     withGrader();
