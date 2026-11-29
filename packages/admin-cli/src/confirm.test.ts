@@ -135,6 +135,7 @@ describe("コマンドと確認のつながり", () => {
     "admin@example.com": user("admin@example.com", ["admin"]),
     "staff@example.com": user("staff@example.com", ["admin", "grader"]),
     "off@example.com": user("off@example.com", ["candidate"], true),
+    "old@example.com": user("old@example.com", []),
   };
 
   it("user:purge は dev でも確認し、no なら削除しない", async () => {
@@ -209,7 +210,11 @@ describe("コマンドと確認のつながり", () => {
         "none@example.com",
         "登録されていないメールアドレスです: none@example.com",
       ],
-      ["candidate:disable", "off@example.com", "既に無効化されています: off@example.com"],
+      [
+        "candidate:disable",
+        "old@example.com",
+        "old@example.com にはロールがありません。user:migrate-roles で移行が済んでいるか確かめてください",
+      ],
     ])("%s %s は、聞かずにエラーで止まり、変更しない", async (command, email, message) => {
       await run(() => false, "-e", "prod", "-y", command, "--email", email);
       expect(exit).toHaveBeenCalledWith(1);
@@ -236,6 +241,21 @@ describe("コマンドと確認のつながり", () => {
       );
       expect(core.disableUser).toHaveBeenCalledWith(expect.anything(), {
         email: "staff@example.com",
+      });
+    });
+
+    it("無効化済みの相手は、途中で失敗した無効化のやり直しとして、もう一度無効化する", async () => {
+      await run(
+        () => core.disableUser.mock.calls.length > 0,
+        "-e",
+        "dev",
+        "candidate:disable",
+        "--email",
+        "off@example.com",
+      );
+      expect(exit).not.toHaveBeenCalled();
+      expect(core.disableUser).toHaveBeenCalledWith(expect.anything(), {
+        email: "off@example.com",
       });
     });
   });
