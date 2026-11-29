@@ -1,1 +1,6 @@
-{ "extends": "../../tsconfig.base.json", "include": ["bin", "lib", "test"] }
+{
+  "extends": "../../tsconfig.base.json",
+  // lib/deploy-env.ts は Node で型を除去して直接実行するため、除去できない構文（enum など）を使わない
+  "compilerOptions": { "erasableSyntaxOnly": true },
+  "include": ["bin", "lib", "test"]
+}

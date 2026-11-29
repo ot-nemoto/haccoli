@@ -20,19 +20,24 @@ jobs:
     outputs:
       env: ${{ steps.env.outputs.env }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # package.json の "type": "module" も、UT と同じく ESM として読ませるために取る
+          sparse-checkout: |
+            packages/infra/package.json
+            packages/infra/lib/deploy-env.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # 判定は packages/infra/lib/deploy-env.ts（UT あり）。依存を入れずに Node で直接実行する
       - id: env
         env:
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ inputs.environment }}
-          REF: ${{ github.ref_name }}
-        run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then env="$INPUT_ENV"
-          elif [ "$REF" = "main" ]; then env=prod
-          else env=dev; fi
-          if [ "$env" = "prod" ] && [ "$REF" != "main" ]; then
-            echo "::error::prod へは main ブランチからのみデプロイできます"; exit 1
-          fi
-          echo "env=$env" >> "$GITHUB_OUTPUT"
+          # ref_name ではなく ref（main という名前のタグとブランチを区別する）
+          REF: ${{ github.ref }}
+        run: node packages/infra/lib/deploy-env.ts
 
   deploy:
     needs: resolve

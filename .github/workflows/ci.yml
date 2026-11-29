@@ -21,9 +21,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run web:build
+      # synth のみなので AWS 認証は不要。ダミー値で検証する。prod の設定（監視・削除保護など）と
+      # CI 用のスタックも、デプロイの前に合成できることを確かめる
       - name: CDK synth
-        run: npm run cdk -- synth Haccoli -c env=dev --quiet
         env:
-          # synth のみなので AWS 認証は不要。ダミー値で検証する
           HACCOLI_ACCOUNT_ID: "123456789012"
           HACCOLI_FROM_EMAIL: ci@example.com
+          HACCOLI_ALARM_EMAIL: ops@example.com
+        run: |
+          for env in dev prod; do
+            echo "::group::Haccoli（$env）"
+            npm run cdk -- synth Haccoli -c env="$env" --quiet
+            echo "::endgroup::"
+            echo "::group::Haccoli-ci（$env）"
+            npm run cdk -- synth Haccoli-ci -c env="$env" -c ci=true --quiet
+            echo "::endgroup::"
+          done
