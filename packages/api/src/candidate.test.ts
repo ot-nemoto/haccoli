@@ -221,6 +221,20 @@ describe("POST /attempts/:id/start, submit", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ submittedAt: NOW, unanswered: ["q2", "q3"] });
   });
+
+  it.each(["start", "submit"])("他人の受験の %s は 404 で、書き込まない", async (action) => {
+    setup({ candidateSub: "other", status: "NOT_STARTED", startedAt: undefined });
+    ddbMock
+      .on(UpdateCommand)
+      .rejects(Object.assign(new Error("failed"), { name: "ConditionalCheckFailedException" }));
+    const res = await call(`/attempts/at1/${action}`, { method: "POST" });
+    expect(res.status).toBe(404);
+    // 他人の受験があることも明かさない
+    expect(await res.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+    // 提出は、本人の受験かを読み込んで確かめてから書く（開始は本人を条件にした更新が失敗する）
+    if (action === "submit") expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
+  });
 });
 
 describe("POST /attempts/:id/answers/:qid/upload-url", () => {
