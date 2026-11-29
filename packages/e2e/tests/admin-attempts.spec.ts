@@ -8,6 +8,7 @@ import {
   prepareCandidate,
   prepareStaff,
   type StaffFixture,
+  settleAll,
   setUp,
   tearDown,
   tearDownStaff,
@@ -35,10 +36,7 @@ test.describe
 
     test.afterAll(async () => {
       if (!ctx) return;
-      await Promise.allSettled([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]).then((r) => {
-        const failed = r.filter((x) => x.status === "rejected");
-        if (failed.length > 0) throw (failed[0] as PromiseRejectedResult).reason;
-      });
+      await settleAll([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]);
     });
 
     test("管理者が画面から受験を発行し、詳細を開く", async ({ browser }, testInfo) => {

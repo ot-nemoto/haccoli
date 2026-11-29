@@ -4,6 +4,7 @@ import {
   openPage,
   prepareStaff,
   type StaffFixture,
+  settleAll,
   setUp,
   tearDown,
   tearDownStaff,
@@ -27,10 +28,7 @@ test.describe
 
     test.afterAll(async () => {
       if (!ctx) return;
-      await Promise.allSettled([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]).then((r) => {
-        const failed = r.filter((x) => x.status === "rejected");
-        if (failed.length > 0) throw (failed[0] as PromiseRejectedResult).reason;
-      });
+      await settleAll([tearDown(ctx, candidateEmail), tearDownStaff(ctx)]);
     });
 
     test("管理者でない人は管理画面に入れない", async ({ browser }) => {

@@ -36,14 +36,11 @@ test.describe
 
     test.afterAll(async () => {
       if (!ctx) return;
-      await Promise.allSettled([
+      await settleAll([
         tearDown(ctx, candidateEmail),
         tearDownStaff(ctx),
         deleteE2eExam(ctx, examId),
-      ]).then((r) => {
-        const failed = r.filter((x) => x.status === "rejected");
-        if (failed.length > 0) throw (failed[0] as PromiseRejectedResult).reason;
-      });
+      ]);
     });
 
     test("管理者が新しい課題を作り、問題を編集して下書きを保存する", async ({
