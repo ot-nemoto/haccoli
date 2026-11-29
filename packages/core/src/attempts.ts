@@ -191,19 +191,27 @@ export async function listAttemptsByCandidate(
   deps: DataDeps,
   candidateSub: string,
 ): Promise<AttemptRecord[]> {
-  const res = await deps.ddb.send(
-    new QueryCommand({
-      TableName: deps.tableName,
-      IndexName: GSI1,
-      KeyConditionExpression: "GSI1PK = :pk AND begins_with(GSI1SK, :sk)",
-      ExpressionAttributeValues: {
-        ":pk": keys.attemptsByCandidate(candidateSub, "").GSI1PK,
-        ":sk": "ATTEMPT#",
-      },
-      ScanIndexForward: false,
-    }),
-  );
-  return (res.Items ?? []).map(toAttempt).filter((a) => a.candidateSub === candidateSub);
+  // 1 回の Query は 1 MB までなので、最後まで読む（読まないと、受験の多い候補者で後ろが欠ける）
+  const items: Record<string, unknown>[] = [];
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const res = await deps.ddb.send(
+      new QueryCommand({
+        TableName: deps.tableName,
+        IndexName: GSI1,
+        KeyConditionExpression: "GSI1PK = :pk AND begins_with(GSI1SK, :sk)",
+        ExpressionAttributeValues: {
+          ":pk": keys.attemptsByCandidate(candidateSub, "").GSI1PK,
+          ":sk": "ATTEMPT#",
+        },
+        ScanIndexForward: false,
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    items.push(...(res.Items ?? []));
+    startKey = res.LastEvaluatedKey;
+  } while (startKey);
+  return items.map(toAttempt).filter((a) => a.candidateSub === candidateSub);
 }
 
 /** 受験 1 件と回答をまとめて取得する（同一 PK を 1 クエリ） */
