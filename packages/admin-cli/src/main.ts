@@ -99,8 +99,30 @@ function addUserCommands(role: Role, label: string) {
     .requiredOption("--email <email>", "メールアドレス")
     .action(async (opts: { email: string }) => {
       const ctx = await createContext(globals().env);
-      await confirmIfProd(ctx, `${opts.email} を無効化します。`, globals().yes);
-      const user = await disableUser(ctx.deps, { email: opts.email });
+      // 無効化はその人のすべてのロールを止める。メールアドレスの取り違えで別の人を止めないよう、
+      // コマンド名のロールを持つ相手だけを対象にする
+      const target = await findUserByEmail(ctx.deps, opts.email);
+      if (!target) throw new Error(`登録されていないメールアドレスです: ${opts.email}`);
+      if (target.roles.length === 0) {
+        throw new Error(
+          `${target.email} にはロールがありません。user:migrate-roles で移行が済んでいるか確かめてください`,
+        );
+      }
+      if (!target.roles.includes(role)) {
+        throw new Error(
+          `${target.email} は${label}ではありません（ロール: ${target.roles.join(", ")}）。対象のロールのコマンドを使ってください`,
+        );
+      }
+      // 無効化済みでも止めない（DynamoDB の後の Cognito で失敗したときは、再実行でそろえる）
+      if (target.disabled) {
+        console.log("無効化済みです。途中で失敗した無効化のやり直しとして、もう一度無効化します。");
+      }
+      await confirmIfProd(
+        ctx,
+        `${target.name} <${target.email}>（${target.roles.join(", ")}）を無効化します。持っているすべてのロールが使えなくなります。`,
+        globals().yes,
+      );
+      const user = await disableUser(ctx.deps, { email: target.email });
       console.log(`無効化しました: ${user.name} <${user.email}>`);
     });
 

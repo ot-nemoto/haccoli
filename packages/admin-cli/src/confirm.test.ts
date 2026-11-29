@@ -19,6 +19,7 @@ const core = vi.hoisted(() => ({
   executePurge: vi.fn(),
   disableUser: vi.fn(),
   registerUser: vi.fn(),
+  findUserByEmail: vi.fn(),
 }));
 vi.mock("@haccoli/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@haccoli/core")>()),
@@ -98,6 +99,7 @@ describe("コマンドと確認のつながり", () => {
     });
     core.disableUser.mockResolvedValue({ name: "候補", email: "c@example.com" });
     core.registerUser.mockResolvedValue({ sub: "s", name: "候補", email: "c@example.com" });
+    core.findUserByEmail.mockImplementation(async (_deps: unknown, email: string) => users[email]);
     exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
     error = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -121,6 +123,20 @@ describe("コマンドと確認のつながり", () => {
   }
 
   const purged = () => core.executePurge.mock.calls.length > 0;
+  const user = (email: string, roles: string[], disabled = false) => ({
+    sub: email,
+    email,
+    name: `氏名 ${email}`,
+    roles,
+    disabled,
+  });
+  const users: Record<string, ReturnType<typeof user>> = {
+    "c@example.com": user("c@example.com", ["candidate"]),
+    "admin@example.com": user("admin@example.com", ["admin"]),
+    "staff@example.com": user("staff@example.com", ["admin", "grader"]),
+    "off@example.com": user("off@example.com", ["candidate"], true),
+    "old@example.com": user("old@example.com", []),
+  };
 
   it("user:purge は dev でも確認し、no なら削除しない", async () => {
     io.answer = "no";
@@ -170,5 +186,77 @@ describe("コマンドと確認のつながり", () => {
     );
     expect(io.question).not.toHaveBeenCalled();
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  describe("無効化は、コマンド名のロールを持つ相手だけ（取り違えて別の人を止めない）", () => {
+    it.each([
+      [
+        "candidate:disable",
+        "admin@example.com",
+        "admin@example.com は候補者ではありません（ロール: admin）",
+      ],
+      [
+        "grader:disable",
+        "c@example.com",
+        "c@example.com は採点者ではありません（ロール: candidate）",
+      ],
+      [
+        "admin:disable",
+        "c@example.com",
+        "c@example.com は管理者ではありません（ロール: candidate）",
+      ],
+      [
+        "candidate:disable",
+        "none@example.com",
+        "登録されていないメールアドレスです: none@example.com",
+      ],
+      [
+        "candidate:disable",
+        "old@example.com",
+        "old@example.com にはロールがありません。user:migrate-roles で移行が済んでいるか確かめてください",
+      ],
+    ])("%s %s は、聞かずにエラーで止まり、変更しない", async (command, email, message) => {
+      await run(() => false, "-e", "prod", "-y", command, "--email", email);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining(`エラー: ${message}`));
+      expect(io.question).not.toHaveBeenCalled();
+      expect(core.disableUser).not.toHaveBeenCalled();
+    });
+
+    it("ロールが合えば、ほかのロールも止まることを確認に出してから無効化する", async () => {
+      io.answer = "yes";
+      await run(
+        () => core.disableUser.mock.calls.length > 0,
+        "-e",
+        "prod",
+        "grader:disable",
+        "--email",
+        "staff@example.com",
+      );
+      expect(io.question).toHaveBeenCalledWith(
+        "[prod] 氏名 staff@example.com <staff@example.com>（admin, grader）を無効化します。持っているすべてのロールが使えなくなります。 よろしいですか？ (yes/no): ",
+      );
+      expect(io.question.mock.invocationCallOrder[0]).toBeLessThan(
+        core.disableUser.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(core.disableUser).toHaveBeenCalledWith(expect.anything(), {
+        email: "staff@example.com",
+      });
+    });
+
+    it("無効化済みの相手は、途中で失敗した無効化のやり直しとして、もう一度無効化する", async () => {
+      await run(
+        () => core.disableUser.mock.calls.length > 0,
+        "-e",
+        "dev",
+        "candidate:disable",
+        "--email",
+        "off@example.com",
+      );
+      expect(exit).not.toHaveBeenCalled();
+      expect(core.disableUser).toHaveBeenCalledWith(expect.anything(), {
+        email: "off@example.com",
+      });
+    });
   });
 });

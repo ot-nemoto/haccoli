@@ -367,7 +367,7 @@ stateDiagram-v2
 | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `candidate:add --email --name` / `candidate:list`                                      | 候補者登録（Cognito ユーザー作成 + グループ + User 保存）・一覧                                |
 | `candidate:import --csv`                                                               | CSV 一括登録（**後続フェーズ**）                                                               |
-| `candidate:disable --email`                                                            | 無効化                                                                                         |
+| `candidate:disable --email`                                                            | 無効化（コマンド名のロールを持たない相手はエラー。`grader:disable`・`admin:disable` も同じ）   |
 | `grader:add --email [--name]` / `grader:list` / `grader:remove` / `grader:disable`     | 採点者登録（新規は `--name` 必須。登録済みの職員にはロールの付与）・一覧・ロールの削除・無効化 |
 | `exam:publish --dir exams/<examId> [--dry-run]`                                        | 課題定義の検証・投入（新しい版を作成。最新版と同じ内容なら作らない。`--dry-run` は検証のみ）   |
 | `exam:list`                                                                            | 課題と最新版の一覧（未公開の課題は「（未公開）」）                                             |
