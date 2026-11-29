@@ -228,9 +228,14 @@ describe("saveAnswer", () => {
       updatedAt: NOW,
     });
     const items = ddbMock.commandCalls(TransactWriteCommand)[0]?.args[0].input.TransactItems;
+    // ファイルの検証中に期限を迎える競合は、この条件だけが防ぐ
+    expect(items?.[0]?.ConditionCheck?.ConditionExpression).toBe(
+      "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
+    );
     expect(items?.[0]?.ConditionCheck?.ExpressionAttributeValues).toMatchObject({
       ":sub": "me",
       ":cur": "IN_PROGRESS",
+      ":now": NOW,
     });
     expect(items?.[1]?.Put?.ConditionExpression).toBe("attribute_not_exists(PK)");
     expect(items?.[1]?.Put?.Item).toMatchObject({
@@ -316,12 +321,36 @@ describe("submitAttempt", () => {
     const res = await submitAttempt(deps, "at1", "me");
     expect(res.unanswered).toEqual(["q1", "q3"]);
     expect(res.attempt.status).toBe("SUBMITTED");
-    expect(
-      ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input.ExpressionAttributeValues,
-    ).toMatchObject({
+    // 期限・本人・状態は、この条件式だけが守る（読み込み時の事前チェックはない）
+    const input = ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input;
+    expect(input?.ConditionExpression).toBe(
+      "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
+    );
+    expect(input?.ExpressionAttributeValues).toMatchObject({
+      ":sub": "me",
       ":cur": "IN_PROGRESS",
+      ":now": NOW,
       ":gsi2pk": "STATUS#SUBMITTED",
     });
+  });
+
+  it.each([
+    ["期限切れの回答中", { deadlineAt: "2026-11-19T14:59:59.999Z" }, "EXPIRED"],
+    ["期限ちょうど", { deadlineAt: NOW }, "EXPIRED"],
+    ["未着手", { status: "NOT_STARTED" as const, startedAt: undefined }, "NOT_STARTED"],
+    ["取消", { status: "CANCELED" as const }, "CANCELED"],
+  ])("%sの受験は提出できない（条件式の失敗を状態で説明する）", async (_, over, reason) => {
+    withAttempt(over);
+    ddbMock.on(UpdateCommand).rejects(conditionFailed());
+    const err = await submitAttempt(deps, "at1", "me").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StateError);
+    expect(err).toMatchObject({ reason });
+  });
+
+  it("他人の受験は NotFound で、書き込まない", async () => {
+    withAttempt();
+    await expect(submitAttempt(deps, "at1", "other")).rejects.toBeInstanceOf(NotFoundError);
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
   });
 
   it("二重提出は ALREADY_SUBMITTED", async () => {
