@@ -352,6 +352,16 @@ describe("listAssignmentsForGrader", () => {
     expect(res[0]).toMatchObject({ candidateName: "山田", assignmentStatus: "ASSIGNED" });
     expect(res[0]).not.toHaveProperty("candidateSub");
   });
+
+  it("索引から別の採点者の割り当てが返っても、含めず、その受験も読まない", async () => {
+    ddbMock
+      .on(QueryCommand)
+      .resolves({ Items: [{ ...assignment("g2"), attemptId: "a-other" }] })
+      .on(GetCommand)
+      .resolves({ Item: { ...attempt, attemptId: "a-other" } });
+    expect(await listAssignmentsForGrader(deps, "g1")).toEqual([]);
+    expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
+  });
 });
 
 describe("getGraderView", () => {
@@ -366,6 +376,9 @@ describe("getGraderView", () => {
   it.each([
     ["割り当てられていない", {}, [assignment("g2")]],
     ["提出前", { status: "IN_PROGRESS" as const }, [assignment("g1")]],
+    // 割り当てがあっても、採点の対象でない受験は見せない
+    ["取り消された", { status: "CANCELED" as const }, [assignment("g1")]],
+    ["期限切れの", { status: "EXPIRED" as const }, [assignment("g1")]],
   ])("%s受験は NotFound", async (_, a, children) => {
     withBundle(a, children);
     await expect(getGraderView(deps, "at1", "g1")).rejects.toBeInstanceOf(NotFoundError);

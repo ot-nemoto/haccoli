@@ -38,6 +38,8 @@ const attempt = {
   examVersion: 701,
   examTitle: "課題",
   status: "SUBMITTED",
+  // 採点者には返さない値（応答に紛れ込まないことを確かめるため、あえて持たせる）
+  candidateEmail: "cand@example.com",
   issuedAt: "2026-11-01T00:00:00.000Z",
   deadlineAt: "2026-11-30T14:59:59.999Z",
   startedAt: "2026-11-02T00:00:00.000Z",
@@ -101,6 +103,7 @@ describe("GET /attempts/:id", () => {
     expect(JSON.stringify(body)).toContain("基準");
     expect(body).not.toHaveProperty("candidateSub");
     expect(JSON.stringify(body)).not.toContain('"cand"');
+    expect(JSON.stringify(body)).not.toContain("cand@example.com");
   });
 
   it("割り当てがなければ 404", async () => {
@@ -179,5 +182,72 @@ describe("POST /attempts/:id/answers/:qid/download-url", () => {
     const res = await call("/attempts/at1/answers/q1/download-url", { method: "POST" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ url: "https://bucket.s3.amazonaws.com/signed" });
+  });
+});
+
+describe("GET /assignments", () => {
+  it("自分の担当の、提出済み以降の受験を返す（候補者の sub・email は含めない）", async () => {
+    setup([]);
+    ddbMock
+      .on(QueryCommand, { IndexName: "GSI1" })
+      .resolves({ Items: [{ ...assigned, attemptId: "at1" }] })
+      .on(GetCommand, { Key: { PK: "ATTEMPT#at1", SK: "META" } })
+      .resolves({ Item: attempt });
+    const res = await call("/assignments");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual([
+      {
+        attemptId: "at1",
+        examTitle: "課題",
+        candidateName: "山田",
+        submittedAt: "2026-11-03T00:00:00.000Z",
+        assignedAt: NOW,
+        assignmentStatus: "ASSIGNED",
+      },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/cand@example\.com|"cand"/);
+    expect(
+      ddbMock.commandCalls(QueryCommand).find((c) => c.args[0].input.IndexName === "GSI1")?.args[0]
+        .input.ExpressionAttributeValues,
+    ).toMatchObject({ ":pk": "GRADER#g1" });
+  });
+});
+
+describe("POST /attempts/:id/grade/finalize", () => {
+  it("版の指定がない・0 なら 400 で、書き込まない", async () => {
+    // 保存済みの採点がある（版の確認がなければ、確定に進んでしまう状態）
+    setup([
+      { ...assigned, status: "DRAFT" },
+      {
+        SK: "GRADE#g1",
+        graderSub: "g1",
+        items: {},
+        overallComment: "",
+        version: 1,
+        updatedAt: NOW,
+      },
+    ]);
+    for (const body of [{}, { version: 0 }, { version: 1.5 }]) {
+      expect((await send("POST", "/attempts/at1/grade/finalize", body)).status).toBe(400);
+    }
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+});
+
+describe("POST /attempts/:id/answers/:qid/download-url（割り当てなし）", () => {
+  it("割り当てられていない受験の提出ファイルは 404 で、URL を発行しない", async () => {
+    setup([
+      {
+        SK: "ANS#q1",
+        qid: "q1",
+        content: { fileKey: "attempts/at1/q1/u/a.zip", fileName: "a.zip" },
+        version: 1,
+        updatedAt: NOW,
+      },
+    ]);
+    const res = await call("/attempts/at1/answers/q1/download-url", { method: "POST" });
+    expect(res.status).toBe(404);
+    expect(files.createDownloadUrl).not.toHaveBeenCalled();
   });
 });

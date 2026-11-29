@@ -19,7 +19,7 @@ import {
   publishExamDraft,
   saveExamDraft,
 } from "./exam-drafts.js";
-import { publishExam } from "./exams.js";
+import { parseExamDefinition, publishExam } from "./exams.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "ap-northeast-1" }));
 const ddbMock = mockClient(ddb);
@@ -177,6 +177,19 @@ describe("saveExamDraft", () => {
     await expect(save(1)).rejects.toThrow(VersionConflictError);
     await expect(save(0)).rejects.toThrow(VersionConflictError);
     expect(audits.filter((a) => a.action === "exam.save")).toHaveLength(2);
+  });
+
+  it("全体が大きすぎる下書きは保存しない（DynamoDB の 1 アイテムの上限より手前で止める）", async () => {
+    const examId = newId();
+    // 各項目は上限（10 万文字）以内でも、合わせると大きすぎる
+    const big = draftOf(examId, {
+      intro: "あ".repeat(100_000),
+      questions: [{ qid: "q1", type: "text", body: "あ".repeat(100_000) }],
+    });
+    await expect(
+      saveExamDraft(deps, { examId, definition: big, version: 0, create: true, editor }),
+    ).rejects.toThrow("下書きが大きすぎます");
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
   });
 
   it("課題 ID の変更・存在しない課題・不正な形は拒否する", async () => {
@@ -392,6 +405,49 @@ describe("publishExamDraft", () => {
     await expect(publishExamDraft(deps, { examId, version: 1 })).resolves.toMatchObject({
       version: 2,
     });
+  });
+
+  it("公開済みの下書きを、そのままもう一度公開しても、何も書かない", async () => {
+    const examId = await created();
+    await publishExamDraft(deps, { examId, version: 1 });
+    const writes = ddbMock.commandCalls(TransactWriteCommand).length;
+    const auditCount = audits.length;
+    await expect(publishExamDraft(deps, { examId, version: 2 })).resolves.toMatchObject({
+      kind: "unchanged",
+      version: 1,
+      draftVersion: 2,
+    });
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(writes);
+    expect(audits).toHaveLength(auditCount);
+  });
+
+  it("公開の途中で別の版が公開されたら（読み込んだ最新版が古い）、公開しない", async () => {
+    const examId = await created();
+    await publishExamDraft(deps, { examId, version: 1 });
+    await saveExamDraft(deps, {
+      examId,
+      definition: draftOf(examId, { title: "画面で変えた題名" }),
+      version: 2,
+      editor,
+    });
+    // 公開の処理が META（v1）を読んだ直後に、CLI が v2 を公開した状態を作る
+    const stale = { ...table.get(`EXAM#${examId}|META`) };
+    await publishExam(deps, parseExamDefinition({ ...draftOf(examId), title: "CLI の v2" }));
+    let served = false;
+    ddbMock.on(GetCommand).callsFake((i) => {
+      if (!served && keyOf(i.Key) === `EXAM#${examId}|META`) {
+        served = true;
+        return { Item: stale };
+      }
+      return { Item: table.get(keyOf(i.Key)) };
+    });
+    await expect(publishExamDraft(deps, { examId, version: 3 })).rejects.toThrow(
+      "公開の途中で、別の版が公開されました",
+    );
+    // 版は v1 と、CLI の v2 だけ（画面の下書きで v2 を書き換えていない）
+    const versions = [...table.keys()].filter((k) => k.startsWith(`EXAM#${examId}|V#`)).sort();
+    expect(versions).toEqual([`EXAM#${examId}|V#000001`, `EXAM#${examId}|V#000002`]);
+    expect(table.get(`EXAM#${examId}|V#000002`)).toMatchObject({ title: "CLI の v2" });
   });
 
   it("読み込んだ後に下書きが保存し直されていたら、公開しない", async () => {

@@ -86,6 +86,11 @@ describe("parseExamDefinition", () => {
       },
     ],
     ["examId の形式", { ...base, examId: "Bad_ID", questions: [choice({})] }],
+    // 提出ファイルの上限は 20 MB まで（docs/design.md §5.2）
+    [
+      "ファイルの最大サイズが 20 MB 超",
+      { ...base, questions: [{ qid: "q", type: "file", body: "b", file: { maxSizeMB: 21 } }] },
+    ],
   ])("%s はエラー", (_, input) => {
     expect(() => parseExamDefinition(input)).toThrow("課題定義が不正です");
   });

@@ -111,6 +111,13 @@ describe("createUploadUrl", () => {
     expect(files.createUploadPost).toHaveBeenCalledWith(res.fileKey, 5 * 1024 * 1024);
   });
 
+  it("サイズが上限ちょうどなら発行する", async () => {
+    withAttempt();
+    await expect(req({ size: 5 * 1024 * 1024 })).resolves.toMatchObject({
+      maxBytes: 5 * 1024 * 1024,
+    });
+  });
+
   it.each([
     ["ファイル提出でない問題", { qid: "q1" }],
     ["zip 以外", { fileName: "src.7z" }],

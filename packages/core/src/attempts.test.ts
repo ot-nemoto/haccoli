@@ -12,6 +12,7 @@ import {
   type AttemptRecord,
   effectiveStatus,
   issueAttempt,
+  listAttemptsByCandidate,
   saveAnswer,
   startAttempt,
   submitAttempt,
@@ -100,6 +101,12 @@ describe("effectiveStatus", () => {
     expect(effectiveStatus({ ...attempt, status: "SUBMITTED" }, after)).toBe("SUBMITTED");
     expect(effectiveStatus(attempt, new Date(NOW))).toBe("IN_PROGRESS");
   });
+
+  it("期限ちょうどは期限切れ。1 ミリ秒前までは回答中（条件式の deadlineAt > :now と同じ）", () => {
+    const deadline = new Date(attempt.deadlineAt);
+    expect(effectiveStatus(attempt, deadline)).toBe("EXPIRED");
+    expect(effectiveStatus(attempt, new Date(deadline.getTime() - 1))).toBe("IN_PROGRESS");
+  });
 });
 
 describe("issueAttempt", () => {
@@ -140,6 +147,11 @@ describe("issueAttempt", () => {
       GSI2SK: "2026-11-30T14:59:59.999Z",
     });
     expect(item).not.toHaveProperty("email");
+    // 公開の直後に発行しても、公開前の課題（版の番号なし）を読まないよう、強い整合性で読む
+    const examRead = ddbMock
+      .commandCalls(GetCommand)
+      .find((c) => c.args[0].input.Key?.PK === "EXAM#ex" && c.args[0].input.Key?.SK === "META");
+    expect(examRead?.args[0].input.ConsistentRead).toBe(true);
     // 同じトランザクションで監査ログを書く（メールアドレス・氏名は含めない）
     const audit = items?.[1]?.Put;
     expect(audit?.TableName).toBe("audit");
@@ -205,6 +217,17 @@ describe("startAttempt", () => {
     ddbMock.on(UpdateCommand).rejects(conditionFailed());
     withAttempt({ status: "NOT_STARTED", deadlineAt: "2026-11-19T14:59:59.999Z" });
     await expect(startAttempt(deps, "at1", "me")).rejects.toMatchObject({ reason: "EXPIRED" });
+  });
+
+  it.each([
+    // 開始済みでも、期限を過ぎていたら返さない（冪等の扱いは期限前だけ）
+    ["開始済みで期限切れ", { deadlineAt: "2026-11-19T14:59:59.999Z" }, "EXPIRED"],
+    ["取消", { status: "CANCELED" as const }, "CANCELED"],
+    ["提出済み", { status: "SUBMITTED" as const }, "ALREADY_SUBMITTED"],
+  ])("%sの受験は開始できない", async (_, over, reason) => {
+    ddbMock.on(UpdateCommand).rejects(conditionFailed());
+    withAttempt(over);
+    await expect(startAttempt(deps, "at1", "me")).rejects.toMatchObject({ reason });
   });
 });
 
@@ -359,5 +382,21 @@ describe("submitAttempt", () => {
     const err = await submitAttempt(deps, "at1", "me").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(StateError);
     expect(err).toMatchObject({ reason: "ALREADY_SUBMITTED" });
+  });
+});
+
+describe("listAttemptsByCandidate", () => {
+  it("索引から別の候補者の受験が返っても含めない", async () => {
+    ddbMock.on(QueryCommand).resolves({
+      Items: [
+        { SK: "META", ...attempt },
+        { SK: "META", ...attempt, attemptId: "at-other", candidateSub: "other" },
+      ],
+    });
+    const res = await listAttemptsByCandidate(deps, "me");
+    expect(res.map((a) => a.attemptId)).toEqual(["at1"]);
+    expect(ddbMock.commandCalls(QueryCommand)[0]?.args[0].input.ExpressionAttributeValues).toEqual(
+      expect.objectContaining({ ":pk": "CAND#me" }),
+    );
   });
 });

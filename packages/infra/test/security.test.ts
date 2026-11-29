@@ -455,3 +455,82 @@ describe("バケット（docs/design.md §6.2・§10）", () => {
     expect(JSON.stringify(read?.Condition)).toContain("AWS:SourceArn");
   });
 });
+
+describe("そのほかの設定（docs/design.md §6.2・§10）", () => {
+  it("提出ファイルは版を残し、差し替え前の版は 30 日で消す。所有者はバケットの所有者に固定する", () => {
+    const p = submissionsBucketOf(prod).Properties;
+    expect(p.VersioningConfiguration).toEqual({ Status: "Enabled" });
+    expect(p.LifecycleConfiguration).toEqual({
+      Rules: [
+        {
+          AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+          ExpiredObjectDeleteMarker: true,
+          NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+          Status: "Enabled",
+        },
+      ],
+    });
+    // ACL で他のアカウントに所有させない
+    expect(p.OwnershipControls).toEqual({ Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }] });
+  });
+
+  it("期限処理は 1 時間ごとに期限処理の Lambda だけを起動し、そのロールは起動の権限だけ", () => {
+    const schedules = resourcesOf(prod, "AWS::Scheduler::Schedule");
+    expect(schedules).toHaveLength(1);
+    const [fnId] = Object.keys(prod.findResources("AWS::Lambda::Function")).filter((k) =>
+      k.startsWith("ApiExpire"),
+    );
+    const target = schedules[0]?.Properties.Target;
+    expect(schedules[0]?.Properties).toMatchObject({
+      ScheduleExpression: "rate(1 hour)",
+      State: "ENABLED",
+    });
+    expect(target.Arn).toEqual({ "Fn::GetAtt": [fnId, "Arn"] });
+    const roleId = target.RoleArn["Fn::GetAtt"][0];
+    const policies = Object.values(prod.findResources("AWS::IAM::Policy")).filter((p) =>
+      (p.Properties.Roles as unknown[]).some(
+        (r) => JSON.stringify(r) === JSON.stringify({ Ref: roleId }),
+      ),
+    );
+    expect(policies).toHaveLength(1);
+    expect(policies[0]?.Properties.PolicyDocument.Statement).toEqual([
+      {
+        Action: "lambda:InvokeFunction",
+        Effect: "Allow",
+        Resource: [
+          { "Fn::GetAtt": [fnId, "Arn"] },
+          { "Fn::Join": ["", [{ "Fn::GetAtt": [fnId, "Arn"] }, ":*"]] },
+        ],
+      },
+    ]);
+  });
+
+  it("アプリの 3 つの Lambda は、JSON 形式のログを、保持期間 30 日の専用のロググループに出す", () => {
+    const fns = Object.entries(prod.findResources("AWS::Lambda::Function")).filter(([k]) =>
+      /^Api(Handler|AdminHandler|Expire)[0-9A-F]{8}$/.test(k),
+    );
+    expect(fns).toHaveLength(3);
+    const groups = prod.findResources("AWS::Logs::LogGroup");
+    for (const [, fn] of fns) {
+      const logging = fn.Properties.LoggingConfig;
+      expect(logging.LogFormat).toBe("JSON");
+      const group = groups[logging.LogGroup.Ref];
+      expect(group?.Properties.RetentionInDays).toBe(30);
+    }
+  });
+
+  it("アラームの通知の SNS トピックに許すのは、アラームからの発行の 1 つだけ", () => {
+    const policies = resourcesOf(prod, "AWS::SNS::TopicPolicy");
+    expect(policies).toHaveLength(1);
+    const [policy] = policies;
+    const allows = policy?.Properties.PolicyDocument.Statement.filter(
+      (s: { Effect: string }) => s.Effect === "Allow",
+    );
+    expect(allows).toHaveLength(1);
+    expect(allows[0]).toMatchObject({
+      Sid: "AllowCloudWatchAlarms",
+      Principal: { Service: "cloudwatch.amazonaws.com" },
+      Action: "sns:Publish",
+    });
+  });
+});
