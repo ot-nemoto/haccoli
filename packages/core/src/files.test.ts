@@ -2,14 +2,17 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { mockClient } from "aws-sdk-client-mock";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotFoundError, ValidationError } from "./errors.js";
 import {
+  attachmentDisposition,
+  DOWNLOAD_URL_EXPIRES_SECONDS,
   displayFileName,
   type FileStore,
   newFileKey,
   s3FileStore,
   storageFileName,
+  UPLOAD_URL_EXPIRES_SECONDS,
   verifyUploadedFile,
 } from "./files.js";
 
@@ -118,6 +121,65 @@ describe("s3FileStore.inspect", () => {
   it("存在しないキーは NotFound", async () => {
     s3Mock.on(GetObjectCommand).rejects(Object.assign(new Error("x"), { name: "NoSuchKey" }));
     await expect(files.inspect("k", 1024)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("上限ちょうどは受け付ける", async () => {
+    s3Mock.on(GetObjectCommand).resolves({ ContentLength: ZIP.length, Body: body([ZIP]) });
+    await expect(files.inspect("k", ZIP.length)).resolves.toMatchObject({ size: ZIP.length });
+  });
+
+  it("申告されたサイズより実際に読んだ量が上限を超えたら、読むのをやめて拒否する", async () => {
+    const big = Buffer.concat([ZIP, Buffer.alloc(2048)]);
+    s3Mock.on(GetObjectCommand).resolves({ ContentLength: 10, Body: body([big]) });
+    await expect(files.inspect("k", 1024)).rejects.toThrow("大きすぎ");
+  });
+});
+
+describe("s3FileStore の署名（S3 側で守る上限・期限）", () => {
+  // 署名はオフラインで作れる（ダミーの認証情報。AWS には接続しない）
+  const s3 = new S3Client({
+    region: "ap-northeast-1",
+    credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+  });
+  const files = s3FileStore(s3, "bucket");
+  const NOW = new Date("2026-11-20T03:00:00.000Z");
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("アップロードの POST は、キー・サイズ（1〜上限）・Content-Type を条件にし、5 分で切れる", async () => {
+    const post = await files.createUploadPost("attempts/at1/q1/f.zip", 20 * 1024 * 1024);
+    expect(post.url).toContain("bucket");
+    expect(post.fields).toMatchObject({
+      key: "attempts/at1/q1/f.zip",
+      "Content-Type": "application/zip",
+    });
+    const policy = JSON.parse(Buffer.from(post.fields.Policy ?? "", "base64").toString("utf8"));
+    expect(new Date(policy.expiration).getTime() - NOW.getTime()).toBe(
+      UPLOAD_URL_EXPIRES_SECONDS * 1000,
+    );
+    expect(UPLOAD_URL_EXPIRES_SECONDS).toBe(300);
+    expect(policy.conditions).toEqual(
+      expect.arrayContaining([
+        ["content-length-range", 1, 20 * 1024 * 1024],
+        { bucket: "bucket" },
+        { key: "attempts/at1/q1/f.zip" },
+        { "Content-Type": "application/zip" },
+      ]),
+    );
+  });
+
+  it("ダウンロードの URL は 5 分で切れ、ブラウザで開かずに保存させる", async () => {
+    const url = new URL(await files.createDownloadUrl("attempts/at1/q1/f.zip", "提出.zip"));
+    expect(url.pathname).toContain("attempts/at1/q1/f.zip");
+    expect(url.searchParams.get("X-Amz-Expires")).toBe(String(DOWNLOAD_URL_EXPIRES_SECONDS));
+    expect(DOWNLOAD_URL_EXPIRES_SECONDS).toBe(300);
+    expect(url.searchParams.get("response-content-disposition")).toBe(
+      attachmentDisposition("提出.zip"),
+    );
+    expect(url.searchParams.get("response-content-type")).toBe("application/zip");
   });
 });
 
