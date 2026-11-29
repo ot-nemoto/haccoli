@@ -232,8 +232,15 @@ describe("POST /attempts/:id/start, submit", () => {
     // 他人の受験があることも明かさない
     expect(await res.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
     expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
-    // 提出は、本人の受験かを読み込んで確かめてから書く（開始は本人を条件にした更新が失敗する）
-    if (action === "submit") expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(0);
+    // 提出は、本人の受験かを読み込んで確かめてから書く。開始は本人を条件にして更新する
+    // （モックは更新を一律に失敗させるので、条件に本人が入っていることを確かめる）
+    const updates = ddbMock.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+    if (action === "submit") expect(updates).toHaveLength(0);
+    else {
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.ConditionExpression).toContain("candidateSub = :sub");
+      expect(updates[0]?.ExpressionAttributeValues?.[":sub"]).toBe("me");
+    }
   });
 });
 

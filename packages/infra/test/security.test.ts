@@ -414,31 +414,38 @@ describe("バケット（docs/design.md §6.2・§10）", () => {
             { "Fn::Join": ["", [{ "Fn::GetAtt": [id, "Arn"] }, "/*"]] },
           ],
         });
-        // 誰でも（Principal: *）に許可する Statement はない
+        // 誰でもに許可する Statement はない（Principal: "*"・{ AWS: "*" }・{ AWS: [..., "*"] }）
         for (const s of policy?.Properties.PolicyDocument.Statement ?? []) {
-          if (s.Effect === "Allow") expect(JSON.stringify(s.Principal)).not.toBe('{"AWS":"*"}');
+          if (s.Effect !== "Allow") continue;
+          const p = s.Principal;
+          const aws = typeof p === "object" && p !== null ? [p.AWS].flat() : [];
+          expect(p === "*" || aws.includes("*"), JSON.stringify(s)).toBe(false);
         }
       }
     }
   });
 
-  it("画面のバケットは CloudFront の OAC（SigV4 で常に署名）からだけ読む", () => {
-    const oacs = resourcesOf(prod, "AWS::CloudFront::OriginAccessControl");
+  it.each([
+    ["dev", () => dev],
+    ["prod", () => prod],
+  ])("%s の画面のバケットは CloudFront の OAC（SigV4 で常に署名）からだけ読む", (_, templateOf) => {
+    const t = templateOf();
+    const oacs = resourcesOf(t, "AWS::CloudFront::OriginAccessControl");
     expect(oacs).toHaveLength(1);
     expect(oacs[0]?.Properties.OriginAccessControlConfig).toMatchObject({
       OriginAccessControlOriginType: "s3",
       SigningBehavior: "always",
       SigningProtocol: "sigv4",
     });
-    const [oacId] = Object.keys(prod.findResources("AWS::CloudFront::OriginAccessControl"));
-    const [dist] = resourcesOf(prod, "AWS::CloudFront::Distribution");
+    const [oacId] = Object.keys(t.findResources("AWS::CloudFront::OriginAccessControl"));
+    const [dist] = resourcesOf(t, "AWS::CloudFront::Distribution");
     const s3Origins = dist?.Properties.DistributionConfig.Origins.filter(
       (o: { S3OriginConfig?: unknown }) => o.S3OriginConfig,
     );
     expect(s3Origins).toHaveLength(1);
     expect(s3Origins[0].OriginAccessControlId).toEqual({ "Fn::GetAtt": [oacId, "Id"] });
     // 公開の読み取り（OAI・誰でも）ではなく、このディストリビューションからの読み取りだけを許す
-    const webPolicy = resourcesOf(prod, "AWS::S3::BucketPolicy").find((p) =>
+    const webPolicy = resourcesOf(t, "AWS::S3::BucketPolicy").find((p) =>
       JSON.stringify(p.Properties.Bucket).includes("WebBucket"),
     );
     const read = webPolicy?.Properties.PolicyDocument.Statement.find(

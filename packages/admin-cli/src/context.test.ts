@@ -43,7 +43,11 @@ describe("スタックの出力", () => {
 
 describe("スタックの取得", () => {
   const cfn = mockClient(CloudFormationClient);
-  afterEach(() => cfn.reset());
+  const sts = mockClient(STSClient);
+  afterEach(() => {
+    cfn.reset();
+    sts.reset();
+  });
 
   it("認証情報のアカウントにスタック Haccoli がなければ、確かめる点を示して止まる", async () => {
     cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).rejects(
@@ -64,7 +68,6 @@ describe("スタックの取得", () => {
   });
 
   it("変更操作の実行者（監査ログの actor）は、CLI を実行した IAM のプリンシパル", async () => {
-    const sts = mockClient(STSClient);
     cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).resolves({
       Stacks: [
         {
@@ -91,6 +94,5 @@ describe("スタックの取得", () => {
     await expect(createContext("dev")).rejects.toThrow(
       "実行者（IAM のプリンシパル）を取得できませんでした",
     );
-    sts.restore();
   });
 });
