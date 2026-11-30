@@ -7,6 +7,7 @@ import {
   type Fixture,
   openPage,
   prepare,
+  SESSION_KEY,
   settleAll,
   setUp,
   tearDown,
@@ -105,5 +106,15 @@ test.describe
         // パス全体で比べる（/login で終わるかでは、/grader/login と区別できない）
         await expect.poll(() => new URL(s.page.url()).pathname, { message: path }).toBe(login);
       }
+    });
+
+    // リフレッシュトークンを失効させるので、このセッションを使うテストの最後に置く
+    test("ログアウトすると、セッションを消してログイン画面に戻る", async ({ browser }) => {
+      await using s = await open(browser, f.candidate.session, "/exam");
+      await s.page.getByRole("button", { name: "ログアウト" }).click();
+      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
+      // 画面を読み込み直すと、テストの仕組み（openPage）がセッションを入れ直すため、読み込み直さずに確かめる
+      expect(await s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY)).toBeNull();
+      await expect(s.page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
     });
   });

@@ -226,6 +226,9 @@ const CSP_BINDING = "__haccoliCspViolation";
  * 1 件でもあればテストを失敗にする（expect.soft）。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）も
  * 見逃さないため。違反はその都度 Node 側に送る（ページを移動しても消えない）。
  * ローカルの SPA（HACCOLI_E2E_BASE_URL=http://localhost:5173）には CSP が付かないので、常に 0 件になる
+ *
+ * 同じく後片付けのときに、ブラウザを閉じても残る場所（localStorage・Cookie・IndexedDB）に何も無いことを確かめる。
+ * トークンや回答はタブを閉じたら消える sessionStorage にだけ置く（docs/design.md §4.2・§7.2）
  */
 export async function openPage(
   browser: Browser,
@@ -281,10 +284,37 @@ export async function openPage(
         // 後片付けでは例外を投げない（テスト本体も失敗していると、SuppressedError にまとめられて
         // どちらの内容も報告に出なくなる）。soft で記録し、本体の失敗と違反の両方を報告に出す
         expect.soft(violations.map(formatCspViolation), "CSP の違反が無いこと").toEqual([]);
+        for (const p of context.pages()) {
+          if (p.isClosed()) continue;
+          const kept = await p.evaluate(persistentStorage).catch(() => undefined);
+          // 画面が別のサイト（ダウンロードなど）に移っていて読めないときは確かめない
+          if (kept)
+            expect
+              .soft(kept, `ブラウザを閉じても残る場所に何も無いこと（${p.url()}）`)
+              .toEqual(EMPTY_STORAGE);
+        }
+        const cookies = await context.cookies();
+        expect
+          .soft(
+            cookies.map((c) => `${c.domain} ${c.name}`),
+            "Cookie が無いこと",
+          )
+          .toEqual([]);
       } finally {
         await context.close();
       }
     },
+  };
+}
+
+const EMPTY_STORAGE = { localStorage: [], indexedDB: [] };
+
+/** 画面の中で実行する：ブラウザを閉じても残る保存先（localStorage のキーと IndexedDB のデータベース名） */
+async function persistentStorage(): Promise<{ localStorage: string[]; indexedDB: string[] }> {
+  const databases = await indexedDB.databases();
+  return {
+    localStorage: Object.keys(localStorage),
+    indexedDB: databases.map((d) => d.name ?? ""),
   };
 }
 
