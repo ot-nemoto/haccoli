@@ -29,7 +29,7 @@ import {
   type UserProfile,
 } from "@haccoli/core";
 import type { MeResponse } from "@haccoli/shared";
-import { type Browser, expect, type Page } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
 
 /**
  * dev 環境に対する E2E テストの準備と後片付け。
@@ -284,22 +284,25 @@ export async function openPage(
         // 後片付けでは例外を投げない（テスト本体も失敗していると、SuppressedError にまとめられて
         // どちらの内容も報告に出なくなる）。soft で記録し、本体の失敗と違反の両方を報告に出す
         expect.soft(violations.map(formatCspViolation), "CSP の違反が無いこと").toEqual([]);
-        for (const p of context.pages()) {
-          if (p.isClosed()) continue;
-          const kept = await p.evaluate(persistentStorage).catch(() => undefined);
-          // 画面が別のサイト（ダウンロードなど）に移っていて読めないときは確かめない
-          if (kept)
-            expect
-              .soft(kept, `ブラウザを閉じても残る場所に何も無いこと（${p.url()}）`)
-              .toEqual(EMPTY_STORAGE);
-        }
-        const cookies = await context.cookies();
+        // 開いている画面だけでなく、コンテキストで開いたすべてのオリジン（閉じた画面も含む）をまとめて読む
+        // indexedDB: true のとき、結果の origins に indexedDB が入る（型の定義には無いので、ここで補う）
+        const state = (await context.storageState({
+          indexedDB: true,
+        })) as StorageStateWithIndexedDB;
         expect
           .soft(
-            cookies.map((c) => `${c.domain} ${c.name}`),
-            "Cookie が無いこと",
+            {
+              cookies: state.cookies.map((c) => `${c.domain} ${c.name}`),
+              localStorage: state.origins.flatMap((o) =>
+                o.localStorage.map((e) => `${o.origin} ${e.name}`),
+              ),
+              indexedDB: state.origins.flatMap((o) =>
+                (o.indexedDB ?? []).map((d) => `${o.origin} ${d.name}`),
+              ),
+            },
+            "ブラウザを閉じても残る場所（Cookie・localStorage・IndexedDB）に何も無いこと",
           )
-          .toEqual([]);
+          .toEqual({ cookies: [], localStorage: [], indexedDB: [] });
       } finally {
         await context.close();
       }
@@ -307,16 +310,10 @@ export async function openPage(
   };
 }
 
-const EMPTY_STORAGE = { localStorage: [], indexedDB: [] };
-
-/** 画面の中で実行する：ブラウザを閉じても残る保存先（localStorage のキーと IndexedDB のデータベース名） */
-async function persistentStorage(): Promise<{ localStorage: string[]; indexedDB: string[] }> {
-  const databases = await indexedDB.databases();
-  return {
-    localStorage: Object.keys(localStorage),
-    indexedDB: databases.map((d) => d.name ?? ""),
-  };
-}
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+type StorageStateWithIndexedDB = Omit<StorageState, "origins"> & {
+  origins: (StorageState["origins"][number] & { indexedDB?: { name: string }[] })[];
+};
 
 /** 違反した項目・読み込もうとしたもの（Chromium はインラインなら inline、eval なら eval）・画面 */
 export function formatCspViolation(v: CspViolation): string {
