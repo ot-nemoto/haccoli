@@ -29,7 +29,7 @@ import {
   type UserProfile,
 } from "@haccoli/core";
 import type { MeResponse } from "@haccoli/shared";
-import { type Browser, expect, type Page } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
 
 /**
  * dev 環境に対する E2E テストの準備と後片付け。
@@ -226,6 +226,9 @@ const CSP_BINDING = "__haccoliCspViolation";
  * 1 件でもあればテストを失敗にする（expect.soft）。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）も
  * 見逃さないため。違反はその都度 Node 側に送る（ページを移動しても消えない）。
  * ローカルの SPA（HACCOLI_E2E_BASE_URL=http://localhost:5173）には CSP が付かないので、常に 0 件になる
+ *
+ * 同じく後片付けのときに、ブラウザを閉じても残る場所（localStorage・Cookie・IndexedDB）に何も無いことを確かめる。
+ * トークンや回答はタブを閉じたら消える sessionStorage にだけ置く（docs/design.md §4.2・§7.2）
  */
 export async function openPage(
   browser: Browser,
@@ -281,12 +284,36 @@ export async function openPage(
         // 後片付けでは例外を投げない（テスト本体も失敗していると、SuppressedError にまとめられて
         // どちらの内容も報告に出なくなる）。soft で記録し、本体の失敗と違反の両方を報告に出す
         expect.soft(violations.map(formatCspViolation), "CSP の違反が無いこと").toEqual([]);
+        // 開いている画面だけでなく、コンテキストで開いたすべてのオリジン（閉じた画面も含む）をまとめて読む
+        // indexedDB: true のとき、結果の origins に indexedDB が入る（型の定義には無いので、ここで補う）
+        const state = (await context.storageState({
+          indexedDB: true,
+        })) as StorageStateWithIndexedDB;
+        expect
+          .soft(
+            {
+              cookies: state.cookies.map((c) => `${c.domain} ${c.name}`),
+              localStorage: state.origins.flatMap((o) =>
+                o.localStorage.map((e) => `${o.origin} ${e.name}`),
+              ),
+              indexedDB: state.origins.flatMap((o) =>
+                (o.indexedDB ?? []).map((d) => `${o.origin} ${d.name}`),
+              ),
+            },
+            "ブラウザを閉じても残る場所（Cookie・localStorage・IndexedDB）に何も無いこと",
+          )
+          .toEqual({ cookies: [], localStorage: [], indexedDB: [] });
       } finally {
         await context.close();
       }
     },
   };
 }
+
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+type StorageStateWithIndexedDB = Omit<StorageState, "origins"> & {
+  origins: (StorageState["origins"][number] & { indexedDB?: { name: string }[] })[];
+};
 
 /** 違反した項目・読み込もうとしたもの（Chromium はインラインなら inline、eval なら eval）・画面 */
 export function formatCspViolation(v: CspViolation): string {

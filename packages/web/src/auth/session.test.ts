@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createSession, isExpired } from "./session.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearSession, createSession, isExpired, loadSession, saveSession } from "./session.js";
 
 describe("session", () => {
   const me = { sub: "sub-1", name: "山田 太郎", roles: ["grader" as const, "admin" as const] };
@@ -21,5 +21,54 @@ describe("session", () => {
     const s = createSession(tokens, me, "grader", 0);
     expect(isExpired(s, 3_539_999)).toBe(false);
     expect(isExpired(s, 3_540_000)).toBe(true);
+  });
+});
+
+/** テスト用の Storage（Node には sessionStorage・localStorage が無い） */
+function memoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    key: (i) => [...data.keys()][i] ?? null,
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, String(v)),
+    removeItem: (k) => void data.delete(k),
+    clear: () => data.clear(),
+  };
+}
+
+describe("セッションの保存先（docs/design.md §4.2：localStorage は使わない）", () => {
+  let session: Storage;
+  let local: Storage;
+  beforeEach(() => {
+    session = memoryStorage();
+    local = memoryStorage();
+    vi.stubGlobal("sessionStorage", session);
+    vi.stubGlobal("localStorage", local);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const me = { sub: "sub-1", name: "山田 太郎", roles: ["candidate" as const] };
+  const tokens = { idToken: "i", accessToken: "a", refreshToken: "r", expiresIn: 3600 };
+
+  it("保存は sessionStorage にだけ書き、読み出し・削除も sessionStorage で行う", () => {
+    const s = createSession(tokens, me, "candidate");
+    saveSession(s);
+    expect(session.length).toBe(1);
+    expect(local.length).toBe(0);
+    expect(loadSession()).toEqual(s);
+    clearSession();
+    expect(session.length).toBe(0);
+    expect(loadSession()).toBeUndefined();
+    expect(local.length).toBe(0);
+  });
+
+  it("localStorage にあるセッションは読まない", () => {
+    local.setItem("haccoli.session", JSON.stringify(createSession(tokens, me, "candidate")));
+    expect(loadSession()).toBeUndefined();
   });
 });
