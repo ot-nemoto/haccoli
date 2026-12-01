@@ -85,7 +85,7 @@ export interface GraderAttemptDetail {
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
   /** 自分の評価（割り当てられていなければ空） */
   grade: GraderGrade;
-  /** ほかの採点者の評価（割り当ての順。§15.4） */
+  /** ほかの採点者の評価（割り当てた順。§15.4） */
   others: OtherEvaluation[];
 }
 

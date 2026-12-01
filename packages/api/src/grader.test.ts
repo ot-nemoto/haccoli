@@ -220,13 +220,17 @@ describe("GET /attempts（すべての提出）", () => {
         if (pk === "STATUS#GRADED") return { Items: [meta("a2", "GRADED")] };
         return { Items: [] };
       })
-      .on(QueryCommand, { IndexName: "GSI1" })
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" } })
+      .resolves({})
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a2", SK: "ASSIGN#g1" } })
       .resolves({
-        Items: [
-          { graderSub: "g1", attemptId: "a2", status: "DONE", assignedAt: NOW, graderName: "採点" },
-          // 索引から別の採点者の割り当てが返っても使わない
-          { graderSub: "g9", attemptId: "a1", status: "DRAFT", assignedAt: NOW, graderName: "他" },
-        ],
+        Item: {
+          graderSub: "g1",
+          attemptId: "a2",
+          status: "DONE",
+          assignedAt: NOW,
+          graderName: "採点",
+        },
       });
   }
 

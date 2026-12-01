@@ -102,6 +102,13 @@ test.describe
       await using s = await openPage(browser, f.webUrl, viewer.session, "/grader");
       const mine = s.page.getByRole("region", { name: "担当" });
       await expect(mine).toBeVisible();
+      // 一覧の読み込みが終わってから確かめる（読み込み中は一覧が無いので、件数の確認が素通りする）
+      await expect(mine.getByText("読み込み中…")).toHaveCount(0);
+      await expect(
+        mine
+          .getByRole("table", { name: "担当一覧" })
+          .or(mine.getByText("現在、担当している採点はありません。")),
+      ).toBeVisible();
       await expect(mine.getByRole("link", { name: f.candidate.user.name })).toHaveCount(0);
     });
   });

@@ -385,6 +385,17 @@ describe("getGraderView", () => {
     expect(JSON.stringify(view)).not.toContain("g3 のコメント");
   });
 
+  it("ほかの採点者は割り当てた順に並べる", async () => {
+    withBundle({ status: "GRADING" }, [
+      assignment("g1"),
+      // 読み込みは SK（sub）の順なので、g2 が先に来る。割り当てたのは g9 が先
+      { ...assignment("g2"), assignedAt: "2026-11-05T00:00:00.000Z" },
+      { ...assignment("g9"), assignedAt: "2026-11-04T00:00:00.000Z" },
+    ]);
+    const view = await getGraderView(deps, "at1", "g1");
+    expect(view.others.map((o) => o.graderSub)).toEqual(["g9", "g2"]);
+  });
+
   it("割り当てが DONE でも、評価に確定の日時が無ければ見せない（確定は両方で確かめる）", async () => {
     withBundle({ status: "GRADING" }, [assignment("g1"), assignment("g2", "DONE"), grade("g2")]);
     const view = await getGraderView(deps, "at1", "g1");
@@ -461,13 +472,27 @@ describe("listAttemptsForGrader", () => {
         Items:
           i.ExpressionAttributeValues[":pk"] === "STATUS#GRADING" ? [meta("a1", "GRADING")] : [],
       }))
-      .on(QueryCommand, { IndexName: "GSI1" })
+      .on(GetCommand)
+      .resolves({})
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" } })
       .resolves({
-        Items: [
-          { graderSub: "g1", attemptId: "a1", status: "DRAFT", assignedAt: NOW, graderName: "g1" },
-        ],
+        Item: {
+          graderSub: "g1",
+          attemptId: "a1",
+          status: "DRAFT",
+          assignedAt: NOW,
+          graderName: "g1",
+        },
       });
     const page = await listAttemptsForGrader(deps, "g1", {});
+    // 自分の割り当ては、ページに出た受験の分だけ強い整合性で読む（索引を全件読まない）
+    expect(ddbMock.commandCalls(GetCommand)[0]?.args[0].input).toMatchObject({
+      Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" },
+      ConsistentRead: true,
+    });
+    expect(
+      ddbMock.commandCalls(QueryCommand).filter((c) => c.args[0].input.IndexName === "GSI1"),
+    ).toHaveLength(0);
     expect(page.items).toEqual([
       {
         attemptId: "a1",

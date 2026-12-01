@@ -1,4 +1,9 @@
-import { QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import {
   type AnswerContent,
   type AssignmentStatus,
@@ -228,7 +233,7 @@ export interface GraderView {
   /** 自分の割り当て（割り当てられていなければ無い。見るだけ） */
   assignment?: AssignmentRecord;
   grade?: GradeRecord;
-  /** ほかの採点者（割り当ての順） */
+  /** ほかの採点者（割り当てた順） */
   others: OtherEvaluationView[];
 }
 
@@ -247,8 +252,10 @@ export async function getGraderView(
   const assignment = bundle.assignments.find((a) => a.graderSub === graderSub);
   const exam = await getAttemptExam(deps, bundle.attempt);
   const grade = assignment ? bundle.grades.find((g) => g.graderSub === graderSub) : undefined;
-  const others = bundle.assignments
+  // 割り当てた順に並べる（同時刻なら sub の順）
+  const others = [...bundle.assignments]
     .filter((a) => a.graderSub !== graderSub)
+    .sort((x, y) => x.assignedAt.localeCompare(y.assignedAt))
     .map((a): OtherEvaluationView => {
       const g = bundle.grades.find((x) => x.graderSub === a.graderSub);
       // 確定は割り当て（DONE）と評価（finalizedAt）の両方で確かめる（下書きを見せない）
@@ -272,24 +279,30 @@ export async function getGraderView(
 
 /**
  * 採点者の受験の一覧（docs/design.md §15.5）。提出済み以降のすべての受験に、自分の割り当ての状態を添える。
- * 自分の割り当ては、担当一覧と同じく GSI1 を読んで突き合わせる
+ * 自分の割り当ては、ページに出た受験の分だけ、割り当てのアイテムを強い整合性で読む
+ * （担当が増えても一覧の読み込みが遅くならず、確定の直後でも状態が古くならないように）
  */
 export async function listAttemptsForGrader(
   deps: DataDeps,
   graderSub: string,
   opts: { status?: AttemptRecord["status"]; limit?: number; cursor?: string },
 ): Promise<Page<GraderAttemptListItem>> {
-  // 状態の指定が誤っていれば、何も読まずに断る
-  if (opts.status && !GRADABLE_STATUSES.includes(opts.status)) {
-    throw new ValidationError("採点者が見られない状態です");
-  }
-  const [page, mine] = await Promise.all([
-    listGradableAttemptPage(deps, opts),
-    assignmentStatusesOf(deps, graderSub),
-  ]);
+  const page = await listGradableAttemptPage(deps, opts);
+  const mine = await Promise.all(
+    page.items.map(async (a) => {
+      const res = await deps.ddb.send(
+        new GetCommand({
+          TableName: deps.tableName,
+          Key: keys.assignment(a.attemptId, graderSub),
+          ConsistentRead: true,
+        }),
+      );
+      return res.Item ? toAssignment(res.Item).status : undefined;
+    }),
+  );
   return {
-    items: page.items.map((a) => {
-      const status = mine.get(a.attemptId);
+    items: page.items.map((a, i) => {
+      const status = mine[i];
       // 候補者の email・sub は返さない（氏名のみ。§6.1）
       return {
         attemptId: a.attemptId,
@@ -302,37 +315,6 @@ export async function listAttemptsForGrader(
     }),
     ...(page.cursor ? { cursor: page.cursor } : {}),
   };
-}
-
-/** 採点者の割り当て（受験 ID → 割り当ての状態） */
-async function assignmentStatusesOf(
-  deps: DataDeps,
-  graderSub: string,
-): Promise<Map<string, AssignmentStatus>> {
-  const result = new Map<string, AssignmentStatus>();
-  let startKey: Record<string, unknown> | undefined;
-  do {
-    const res = await deps.ddb.send(
-      new QueryCommand({
-        TableName: deps.tableName,
-        IndexName: GSI1,
-        KeyConditionExpression: "GSI1PK = :pk AND begins_with(GSI1SK, :sk)",
-        ExpressionAttributeValues: {
-          ":pk": keys.assignmentsByGrader(graderSub, "").GSI1PK,
-          ":sk": "ASSIGN#",
-        },
-        ExclusiveStartKey: startKey,
-      }),
-    );
-    for (const item of res.Items ?? []) {
-      // 索引は結果整合のため、別の採点者のアイテムが返っても使わない
-      if (item.graderSub === graderSub) {
-        result.set(String(item.attemptId), toAssignment(item).status);
-      }
-    }
-    startKey = res.LastEvaluatedKey;
-  } while (startKey);
-  return result;
 }
 
 /** 評価できるのは割り当てられた採点者だけ（割り当てが無ければ見るだけ。§15.3） */
