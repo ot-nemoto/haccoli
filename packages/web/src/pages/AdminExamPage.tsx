@@ -1,10 +1,13 @@
-import type {
-  AdminExamDetail,
-  AdminPublishResponse,
-  AdminSaveDraftRequest,
-  AdminSaveDraftResponse,
-  DraftQuestion,
-  ExamDraftDefinition,
+import {
+  type AdminExamDetail,
+  type AdminPublishResponse,
+  type AdminSaveDraftRequest,
+  type AdminSaveDraftResponse,
+  type DraftQuestion,
+  EVALUATION_SCALES,
+  type Evaluation,
+  type EvaluationScale,
+  type ExamDraftDefinition,
 } from "@haccoli/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -17,6 +20,7 @@ import { useUnsavedChanges } from "../hooks/useUnsavedChanges.js";
 import {
   draftInputErrors,
   draftState,
+  evaluationOf,
   MAX_OPTIONS,
   MAX_QUESTIONS,
   move,
@@ -29,10 +33,10 @@ import {
   renameOption,
   setMultiple,
   toDraft,
-  toggleCorrect,
   withType,
 } from "../lib/examDraft.js";
 import { formatJst } from "../lib/format.js";
+import { evaluationLabel } from "../lib/grading.js";
 import { AdminLayout } from "./AdminLayout.js";
 
 /** 課題の編集（docs/design.md §14.7 /admin/exams/:examId） */
@@ -496,17 +500,11 @@ function QuestionEditor(props: {
 }) {
   const { question: q, index: i } = props;
   const set = (patch: Partial<DraftQuestion>) => props.onChange({ ...q, ...patch });
-  const setRubric = (patch: NonNullable<DraftQuestion["rubric"]>) => {
-    const rubric = { ...q.rubric, ...patch };
-    for (const k of Object.keys(rubric) as (keyof typeof rubric)[]) {
-      if (rubric[k] === undefined) delete rubric[k];
-    }
-    const { rubric: _, ...rest } = q;
-    props.onChange(Object.keys(rubric).length > 0 ? { ...rest, rubric } : rest);
-  };
+  const evaluation = evaluationOf(q);
+  const setEvaluation = (patch: Partial<Evaluation>) =>
+    set({ evaluation: { ...evaluation, ...patch } });
   const label = `問 ${i + 1}`;
   const options = q.options ?? [];
-  const correct = q.rubric?.correct ?? [];
   const num = (v: string) => (v === "" ? undefined : Number(v));
 
   return (
@@ -583,14 +581,25 @@ function QuestionEditor(props: {
           </label>
         )}
         <label>
-          配点
+          評価の段階
+          <select
+            value={evaluation.scale}
+            onChange={(e) => setEvaluation({ scale: Number(e.target.value) as EvaluationScale })}
+          >
+            {EVALUATION_SCALES.map((n) => (
+              <option key={n} value={n}>
+                {n} 段階
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline">
           <input
-            type="number"
-            min={0}
-            step="any"
-            value={q.rubric?.points ?? ""}
-            onChange={(e) => setRubric({ points: num(e.target.value) })}
+            type="checkbox"
+            checked={evaluation.comment}
+            onChange={(e) => setEvaluation({ comment: e.target.checked })}
           />
+          採点者のコメント欄を出す
         </label>
       </div>
       <label>
@@ -614,7 +623,6 @@ function QuestionEditor(props: {
               <tr>
                 <th>ID</th>
                 <th>表示</th>
-                <th>正解</th>
                 <th />
               </tr>
             </thead>
@@ -642,14 +650,6 @@ function QuestionEditor(props: {
                         const v = e.target.value;
                         set({ options: options.map((x, k) => (k === j ? { ...x, label: v } : x)) });
                       }}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`選択肢 ${j + 1} は正解`}
-                      checked={correct.includes(o.id)}
-                      onChange={(e) => props.onChange(toggleCorrect(q, o.id, e.target.checked))}
                     />
                   </td>
                   <td>
@@ -684,26 +684,17 @@ function QuestionEditor(props: {
           </p>
         </fieldset>
       )}
-
-      <label>
-        採点基準（Markdown。採点者だけに表示）
-        <textarea
-          rows={4}
-          value={q.rubric?.body ?? ""}
-          onChange={(e) => setRubric({ body: e.target.value || undefined })}
-        />
-      </label>
     </section>
   );
 }
 
-/** 候補者の画面と同じ表示（問題文・回答欄）と、採点者に見せる採点基準 */
+/** 候補者の画面と同じ表示（問題文・回答欄）と、採点者が付ける評価の設定 */
 function Preview(props: { def: ExamDraftDefinition }) {
   const { def } = props;
   return (
     <section aria-label="プレビュー" className="exam-preview">
       <p className="muted">
-        候補者の画面と同じ表示です（回答はできません）。採点基準は採点者の画面にだけ表示されます。
+        候補者の画面と同じ表示です（回答はできません）。評価の設定は採点者の画面にだけ使われます。
       </p>
       <h2>{def.title}</h2>
       <Markdown>{def.intro}</Markdown>
@@ -728,20 +719,8 @@ function Preview(props: { def: ExamDraftDefinition }) {
               />
             </div>
             <div className="grade-input">
-              <h4>採点基準{q.rubric?.points !== undefined && `（${q.rubric.points} 点満点）`}</h4>
-              {q.rubric?.body ? (
-                <Markdown>{q.rubric.body}</Markdown>
-              ) : (
-                <p className="muted">（なし）</p>
-              )}
-              {q.type === "choice" && (
-                <p>
-                  正解：
-                  {(q.rubric?.correct ?? [])
-                    .map((c) => q.options?.find((o) => o.id === c)?.label || c)
-                    .join("・") || "（指定なし）"}
-                </p>
-              )}
+              <h4>評価の設定</h4>
+              <p>{evaluationLabel(evaluationOf(q))}</p>
             </div>
           </div>
         );

@@ -4,6 +4,7 @@ import {
   draftInputErrors,
   draftState,
   emptyDraft,
+  evaluationOf,
   move,
   newQuestion,
   nextOptionId,
@@ -12,7 +13,6 @@ import {
   removeOption,
   renameOption,
   setMultiple,
-  toggleCorrect,
   withType,
 } from "./examDraft.js";
 
@@ -34,30 +34,30 @@ describe("課題の編集", () => {
     expect(nextOptionId(["b"])).toBe("a");
   });
 
-  it("回答形式を変えると、使わない項目を消し、使う項目を既定値で補う", () => {
+  it("新しい問題は、評価の設定を省略時の設定（5 段階・コメントあり）にする", () => {
+    expect(newQuestion("text", []).evaluation).toEqual({ scale: 5, comment: true });
+    // 設定の無い問題・足りない項目は、省略時の設定として扱う
+    expect(evaluationOf({})).toEqual({ scale: 5, comment: true });
+    expect(evaluationOf({ evaluation: { scale: 3 } })).toEqual({ scale: 3, comment: true });
+  });
+
+  it("回答形式を変えると、使わない項目を消し、使う項目を既定値で補う。評価の設定は残す", () => {
     const choice = newQuestion("choice", []);
     expect(choice).toMatchObject({ multiple: false, options: [{ id: "a" }, { id: "b" }] });
-    const withCorrect = {
-      ...choice,
-      body: "本文",
-      rubric: { body: "基準", points: 5, correct: ["a"] },
-    };
-    const text = withType(withCorrect, "text");
+    const text = withType(
+      { ...choice, body: "本文", evaluation: { scale: 3, comment: false } },
+      "text",
+    );
     expect(text).toEqual({
       qid: "q1",
       type: "text",
       body: "本文",
-      rubric: { body: "基準", points: 5 },
+      evaluation: { scale: 3, comment: false },
       maxLength: 20_000,
     });
     expect(withType(text, "file")).toMatchObject({ file: { maxSizeMB: 20 } });
     expect(withType(text, "file")).not.toHaveProperty("maxLength");
-    // 選択式に戻しても、正解は消えたまま（選択肢が変わり得るため）
-    expect(withType(text, "choice").rubric).toEqual({ body: "基準", points: 5 });
-    // 採点基準が正解だけなら、採点基準ごと消す
-    expect(withType({ ...choice, rubric: { correct: ["a"] } }, "text")).not.toHaveProperty(
-      "rubric",
-    );
+    expect(withType(text, "choice").evaluation).toEqual({ scale: 3, comment: false });
   });
 
   it("並べ替えは範囲内だけ", () => {
@@ -66,9 +66,9 @@ describe("課題の編集", () => {
     expect(move(["a", "b", "c"], 2, 1)).toEqual(["a", "b", "c"]);
   });
 
-  it("プレビューは候補者に見せる形にし、採点基準を含めない", () => {
+  it("プレビューは候補者に見せる形にし、評価の設定を含めない", () => {
     const q = withType(
-      { qid: "q1", type: "choice", body: "本文", rubric: { correct: ["a"] } },
+      { qid: "q1", type: "choice", body: "本文", evaluation: { scale: 3, comment: true } },
       "choice",
     );
     expect(previewQuestion(q)).toEqual({
@@ -102,7 +102,7 @@ describe("課題の編集", () => {
   });
 });
 
-describe("選択肢と正解", () => {
+describe("選択肢", () => {
   const choice = () => ({
     ...withType({ qid: "q1", type: "choice" as const, body: "本文" }, "choice"),
     options: [
@@ -112,29 +112,10 @@ describe("選択肢と正解", () => {
     ],
   });
 
-  it("正解の選択肢を削除・ID を変更すると、正解も外す・付け替える", () => {
-    const q = toggleCorrect(choice(), "c", true);
-    expect(q.rubric).toEqual({ correct: ["c"] });
-    expect(removeOption(q, 2)).not.toHaveProperty("rubric");
-    expect(removeOption(q, 2).options?.map((o) => o.id)).toEqual(["a", "b"]);
-    expect(renameOption(q, 2, "z").rubric).toEqual({ correct: ["z"] });
-    // 正解でない選択肢の変更は、正解に影響しない
-    expect(renameOption(q, 0, "x").rubric).toEqual({ correct: ["c"] });
-    // 配点など、ほかの採点基準は残す
-    expect(removeOption({ ...q, rubric: { correct: ["c"], points: 3 } }, 2).rubric).toEqual({
-      points: 3,
-    });
-  });
-
-  it("単一選択では正解は 1 つだけ。単一選択に戻すと、最初の正解だけ残す", () => {
-    let q = toggleCorrect(choice(), "a", true);
-    q = toggleCorrect(q, "b", true);
-    expect(q.rubric?.correct).toEqual(["b"]);
-    q = setMultiple(q, true);
-    q = toggleCorrect(q, "c", true);
-    expect(q.rubric?.correct).toEqual(["b", "c"]);
-    expect(setMultiple(q, false).rubric?.correct).toEqual(["b"]);
-    expect(toggleCorrect(q, "b", false).rubric?.correct).toEqual(["c"]);
+  it("選択肢を削除・ID を変更する。複数選択を切り替える", () => {
+    expect(removeOption(choice(), 2).options?.map((o) => o.id)).toEqual(["a", "b"]);
+    expect(renameOption(choice(), 2, "z").options?.map((o) => o.id)).toEqual(["a", "b", "z"]);
+    expect(setMultiple(choice(), true).multiple).toBe(true);
   });
 });
 
@@ -145,7 +126,7 @@ describe("保存の前の確認", () => {
     const bad = {
       ...d,
       questions: [
-        { qid: "q1", type: "text" as const, body: "", maxLength: 0, rubric: { points: -1 } },
+        { qid: "q1", type: "text" as const, body: "", maxLength: 0 },
         { qid: "q2", type: "file" as const, body: "", file: { maxSizeMB: 25 } },
         {
           qid: "q3",
@@ -156,7 +137,6 @@ describe("保存の前の確認", () => {
       ],
     };
     expect(draftInputErrors(bad)).toEqual([
-      "問 1の配点: 0 以上の数を入れてください",
       "問 1の最大文字数: 1〜100,000 の整数を入れてください",
       "問 2の最大サイズ: 20 MB 以下の正の数を入れてください",
       "問 3の選択肢: 50 個までにしてください",

@@ -4,6 +4,7 @@ import {
   type GradeItem,
   type GraderAttemptDetail,
   type SaveGradeResponse,
+  unevaluatedQuestions,
 } from "@haccoli/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -12,7 +13,7 @@ import { useApi } from "../auth/useApi.js";
 import { AnswerView } from "../components/AnswerView.js";
 import { Markdown } from "../components/Markdown.js";
 import { formatJst, formatJstTime } from "../lib/format.js";
-import { scoreError } from "../lib/grading.js";
+import { evaluationLabel, LEGACY_GRADE, levelsOf } from "../lib/grading.js";
 import { Layout } from "./Layout.js";
 
 const AUTOSAVE_DELAY_MS = 3000;
@@ -87,26 +88,11 @@ function GradingForm(props: {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const inflight = useRef<Promise<boolean> | undefined>(undefined);
 
-  /** 点数が不正な問題の表示名（「問 2」など） */
-  const invalidLabels = useCallback(
-    (d: Draft) =>
-      detail.questions
-        .map((q, i) => ({ q, label: `問 ${i + 1}` }))
-        .filter(({ q }) => scoreError(d.items[q.qid]?.score, q.rubric?.points))
-        .map(({ label }) => label),
-    [detail.questions],
-  );
-
   /** 保存する。成功（または保存不要）なら true */
   const save = useCallback(async (): Promise<boolean> => {
     if (inflight.current) await inflight.current;
     if (!latest.current.dirty) return true;
     const sent = latest.current.draft;
-    const invalid = invalidLabels(sent);
-    if (invalid.length > 0) {
-      setError(`点数の入力に誤りがあります（${invalid.join("、")}）。修正すると保存されます。`);
-      return false;
-    }
     const run = (async () => {
       setSaving(true);
       setError(undefined);
@@ -137,7 +123,7 @@ function GradingForm(props: {
     } finally {
       inflight.current = undefined;
     }
-  }, [api, path, invalidLabels]);
+  }, [api, path]);
 
   const update = (next: Draft) => {
     if (locked || conflict) return;
@@ -145,7 +131,6 @@ function GradingForm(props: {
     setDraft(next);
     setDirty(true);
     if (timer.current) clearTimeout(timer.current);
-    if (invalidLabels(next).length > 0) return; // 不正な入力は保存しない（欄の下に表示する）
     setError(undefined);
     timer.current = setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
   };
@@ -153,7 +138,7 @@ function GradingForm(props: {
   const setItem = (qid: string, patch: Partial<GradeItem>) => {
     const cur = draft.items[qid] ?? {};
     const merged: GradeItem = { ...cur, ...patch };
-    if (merged.score === undefined) delete merged.score;
+    if (merged.level === undefined) delete merged.level;
     if (!merged.comment) delete merged.comment;
     update({ ...draft, items: { ...draft.items, [qid]: merged } });
   };
@@ -168,12 +153,11 @@ function GradingForm(props: {
 
   // ---- 確定 ----
   const [confirming, setConfirming] = useState(false);
-  const unscored = detail.questions
-    .map((q, i) => ({ qid: q.qid, label: `問 ${i + 1}` }))
-    .filter((q) => draft.items[q.qid]?.score === undefined);
-  const invalidNow = invalidLabels(draft);
-  const total = detail.questions.reduce((sum, q) => sum + (draft.items[q.qid]?.score ?? 0), 0);
-  const maxTotal = detail.questions.reduce((sum, q) => sum + (q.rubric?.points ?? 0), 0);
+  // 確定はすべての問題に評価があるときだけできる（docs/design.md §15.3。サーバーも確かめる）
+  const unevaluated = unevaluatedQuestions(detail.questions, draft.items).map(
+    (qid) => `問 ${detail.questions.findIndex((q) => q.qid === qid) + 1}`,
+  );
+  const evaluatedCount = detail.questions.length - unevaluated.length;
 
   const finalize = async () => {
     setFinalizing(true);
@@ -225,26 +209,25 @@ function GradingForm(props: {
             <span className="deadline">提出 {formatJst(detail.submittedAt)}</span>
           )}{" "}
           <span className="deadline">
-            合計 {total}
-            {maxTotal > 0 && ` / ${maxTotal}`} 点
+            評価 {evaluatedCount} / {detail.questions.length} 問
           </span>{" "}
           <span className="save-status">
             {finalizedAt
               ? `確定済み（${formatJst(finalizedAt)}）`
               : saving
                 ? "保存中…"
-                : invalidNow.length > 0
-                  ? "入力に誤りがあります（未保存）"
-                  : dirty
-                    ? "未保存の変更があります"
-                    : savedAt
-                      ? `下書き保存済み（${formatJstTime(savedAt)}）`
-                      : "未保存"}
+                : dirty
+                  ? "未保存の変更があります"
+                  : savedAt
+                    ? `下書き保存済み（${formatJstTime(savedAt)}）`
+                    : "未保存"}
           </span>
         </div>
         {/* 見出しは画面上部に固定されるため、どこまでスクロールしていてもエラーが見える */}
         {!confirming && errorView}
       </div>
+
+      {detail.grade.legacy && <p className="notice">{LEGACY_GRADE}です。</p>}
 
       {finalizedAt && (
         <p className="notice">
@@ -259,7 +242,7 @@ function GradingForm(props: {
 
       {detail.questions.map((q, i) => {
         const item = draft.items[q.qid] ?? {};
-        const itemError = scoreError(item.score, q.rubric?.points);
+        const label = `問 ${i + 1}`;
         return (
           <section key={q.qid} className="grade-row">
             <div className="grade-answer">
@@ -279,39 +262,36 @@ function GradingForm(props: {
               />
             </div>
             <div className="grade-input">
-              <h3>採点基準</h3>
-              {q.rubric?.body ? (
-                <Markdown>{q.rubric.body}</Markdown>
+              <fieldset className="levels" disabled={locked}>
+                <legend>
+                  {label} の評価（{q.evaluation.scale} 段階。大きいほど良い）
+                </legend>
+                {levelsOf(q.evaluation).map((n) => (
+                  <label key={n} className="inline">
+                    <input
+                      type="radio"
+                      name={`level-${q.qid}`}
+                      value={n}
+                      checked={item.level === n}
+                      onChange={() => setItem(q.qid, { level: n })}
+                    />
+                    {n}
+                  </label>
+                ))}
+              </fieldset>
+              {q.evaluation.comment ? (
+                <label>
+                  {label} のコメント
+                  <textarea
+                    rows={4}
+                    value={item.comment ?? ""}
+                    readOnly={locked}
+                    onChange={(e) => setItem(q.qid, { comment: e.target.value })}
+                  />
+                </label>
               ) : (
-                <p className="muted">（なし）</p>
+                <p className="muted">{evaluationLabel(q.evaluation)}</p>
               )}
-              <label>
-                点数{q.rubric?.points !== undefined && `（${q.rubric.points} 点満点）`}
-                <input
-                  type="number"
-                  min={0}
-                  max={q.rubric?.points}
-                  step="any"
-                  inputMode="decimal"
-                  value={item.score ?? ""}
-                  readOnly={locked}
-                  aria-invalid={itemError ? true : undefined}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setItem(q.qid, { score: v === "" ? undefined : Number(v) });
-                  }}
-                />
-              </label>
-              {itemError && <p className="error">{itemError}</p>}
-              <label>
-                コメント
-                <textarea
-                  rows={4}
-                  value={item.comment ?? ""}
-                  readOnly={locked}
-                  onChange={(e) => setItem(q.qid, { comment: e.target.value })}
-                />
-              </label>
             </div>
           </section>
         );
@@ -358,19 +338,17 @@ function GradingForm(props: {
               <p>
                 <strong>確定すると採点を変更できなくなります。</strong>
               </p>
-              {invalidNow.length > 0 && (
-                <p className="error">点数の入力に誤りがあります: {invalidNow.join("、")}</p>
-              )}
-              {unscored.length > 0 && (
+              {unevaluated.length > 0 && (
                 <p className="error">
-                  点数が未入力の問題があります: {unscored.map((u) => u.label).join("、")}
+                  評価していない問題があります: {unevaluated.join("、")}
+                  。すべての問題を評価すると確定できます。
                 </p>
               )}
               {errorView}
               <button
                 type="button"
                 onClick={() => void finalize()}
-                disabled={finalizing || invalidNow.length > 0}
+                disabled={finalizing || unevaluated.length > 0}
               >
                 {finalizing ? "確定しています…" : "確定する"}
               </button>{" "}

@@ -79,7 +79,7 @@ export function AdminResultsPage() {
           </select>
         </label>
         <p className="muted">
-          受験 × 採点者ごとに 1 行で、問題ごとの点数とコメント・総評を出力します（CLI の
+          受験 × 採点者ごとに 1 行で、問題ごとの段階評価・段階数・コメントと総評を出力します（CLI の
           result:export と同じ形式）。採点者を割り当てていない受験は、採点者なしで 1 行です。
         </p>
         {error && (

@@ -17,6 +17,7 @@ import { Markdown } from "../components/Markdown.js";
 import { useUsers } from "../hooks/useUsers.js";
 import { canAssign, canCancel, canExtend, deadlineDateOf, jstDateAfter } from "../lib/admin.js";
 import { formatJst, remainingLabel } from "../lib/format.js";
+import { evaluationLabel, LEGACY_GRADE } from "../lib/grading.js";
 import { AdminLayout } from "./AdminLayout.js";
 
 /** 受験の詳細（docs/design.md §14.7 /admin/attempts/:attemptId） */
@@ -414,7 +415,7 @@ function Assignments(props: { detail: AdminAttemptDetail }) {
   );
 }
 
-/** 問題ごとの回答・採点基準と、すべての採点者の点数・コメント（下書きを含む） */
+/** 問題ごとの回答・評価の設定と、すべての採点者の評価・コメント（下書きを含む。docs/design.md §15.4） */
 function Answers(props: {
   detail: AdminAttemptDetail;
   onDownload: (qid: string) => Promise<void>;
@@ -423,11 +424,6 @@ function Answers(props: {
   const graderName = (sub: string) =>
     detail.assignments.find((a) => a.graderSub === sub)?.graderName ?? sub;
   const gradeState = (g: { finalizedAt?: string }) => (g.finalizedAt ? "確定" : "下書き");
-  const totals = detail.grades.map((g) => ({
-    g,
-    total: Object.values(g.items).reduce((sum, i) => sum + (i.score ?? 0), 0),
-  }));
-  const maxTotal = detail.questions.reduce((sum, q) => sum + (q.rubric?.points ?? 0), 0);
 
   return (
     <section aria-label="回答と採点">
@@ -450,13 +446,8 @@ function Answers(props: {
             />
           </div>
           <div className="grade-input">
-            <h4>採点基準{q.rubric?.points !== undefined && `（${q.rubric.points} 点満点）`}</h4>
-            {q.rubric?.body ? (
-              <Markdown>{q.rubric.body}</Markdown>
-            ) : (
-              <p className="muted">（なし）</p>
-            )}
-            <h4>採点</h4>
+            <h4>評価</h4>
+            <p className="muted">{evaluationLabel(q.evaluation)}</p>
             {detail.grades.length === 0 ? (
               <p className="muted">まだ採点はありません。</p>
             ) : (
@@ -469,7 +460,11 @@ function Answers(props: {
                         {graderName(g.graderSub)}（{gradeState(g)}）
                       </dt>
                       <dd>
-                        {item?.score !== undefined ? `${item.score} 点` : "未入力"}
+                        {g.legacy
+                          ? LEGACY_GRADE
+                          : item?.level !== undefined
+                            ? `${item.level} / ${q.evaluation.scale}`
+                            : "未評価"}
                         {item?.comment && <span className="comment">：{item.comment}</span>}
                       </dd>
                     </div>
@@ -480,27 +475,22 @@ function Answers(props: {
           </div>
         </section>
       ))}
-      {totals.length > 0 && (
-        <section aria-label="合計と総評">
-          <h3>合計と総評</h3>
-          <table className="list" aria-label="合計と総評">
+      {detail.grades.length > 0 && (
+        <section aria-label="総評">
+          <h3>総評</h3>
+          <table className="list" aria-label="総評">
             <thead>
               <tr>
                 <th>採点者</th>
-                <th>合計</th>
                 <th>総評</th>
                 <th>最終保存</th>
               </tr>
             </thead>
             <tbody>
-              {totals.map(({ g, total }) => (
+              {detail.grades.map((g) => (
                 <tr key={g.graderSub}>
                   <td>
                     {graderName(g.graderSub)}（{gradeState(g)}）
-                  </td>
-                  <td>
-                    {total}
-                    {maxTotal > 0 && ` / ${maxTotal}`} 点
                   </td>
                   <td className="wrap">
                     {g.overallComment || <span className="muted">なし</span>}
