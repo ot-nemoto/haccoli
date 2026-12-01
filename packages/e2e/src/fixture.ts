@@ -15,6 +15,7 @@ import {
   finalizeGrade,
   findUserByEmail,
   getAttemptBundle,
+  getAttemptExam,
   issueAttempt,
   jstDate,
   listAttemptsByCandidate,
@@ -348,6 +349,9 @@ async function settleAttempts(ctx: Context, candidateSub: string): Promise<void>
     }
     if (status === "SUBMITTED" || status === "GRADING") {
       const bundle = await getAttemptBundle(ctx.deps, attempt.attemptId);
+      // 確定はすべての問題に評価があるときだけできる（docs/design.md §15.3）。いちばん低い評価を付ける
+      const exam = await getAttemptExam(ctx.deps, attempt);
+      const items = Object.fromEntries(exam.questions.map((q) => [q.qid, { level: 1 }]));
       for (const a of bundle?.assignments ?? []) {
         if (a.status === "DONE") continue;
         if (a.graderSub !== grader?.sub) {
@@ -357,7 +361,7 @@ async function settleAttempts(ctx: Context, candidateSub: string): Promise<void>
         const saved = await saveGrade(ctx.deps, {
           attemptId: attempt.attemptId,
           graderSub: a.graderSub,
-          items: {},
+          items,
           overallComment: "E2E の後片付け",
           version: grade?.version ?? 0,
         });
