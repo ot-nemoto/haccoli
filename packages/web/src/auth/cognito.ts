@@ -2,7 +2,7 @@ import type { RuntimeConfig } from "../config.js";
 
 /**
  * Cognito User Pools API の最小クライアント。
- * 未認証で呼べる操作（InitiateAuth / RespondToAuthChallenge / RevokeToken）のみを使うため
+ * 未認証で呼べる操作（InitiateAuth〈ログイン・トークンの更新〉/ RespondToAuthChallenge / RevokeToken）のみを使うため
  * SigV4 署名は不要。SDK や Amplify を入れずにバンドルを小さく保つ。
  */
 export class CognitoError extends Error {
@@ -120,6 +120,29 @@ export async function verifyEmailOtp(
   const result = toResult(res);
   if ("kind" in result && result.kind === "tokens") return result.tokens;
   throw new CognitoError("UnexpectedChallenge", "認証を完了できませんでした");
+}
+
+/**
+ * リフレッシュトークンでアクセストークン・ID トークンを更新する（docs/design.md §4.2）。
+ * リフレッシュトークンそのものは更新されない（ログインから 8 時間で期限が切れる）
+ */
+export async function refreshTokens(
+  config: RuntimeConfig,
+  refreshToken: string,
+): Promise<AuthTokens> {
+  const res = await call<ChallengeResponse>(config, "InitiateAuth", {
+    ClientId: config.userPoolClientId,
+    AuthFlow: "REFRESH_TOKEN_AUTH",
+    AuthParameters: { REFRESH_TOKEN: refreshToken },
+  });
+  const r = res.AuthenticationResult;
+  if (!r) throw new CognitoError("UnexpectedChallenge", "トークンを更新できませんでした");
+  return {
+    idToken: r.IdToken,
+    accessToken: r.AccessToken,
+    ...(r.RefreshToken ? { refreshToken: r.RefreshToken } : {}),
+    expiresIn: r.ExpiresIn,
+  };
 }
 
 /**

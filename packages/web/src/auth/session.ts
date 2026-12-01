@@ -10,9 +10,16 @@ export interface Session {
   user: SessionUser;
   /** ログインした画面のロール（採点者と管理者を兼ねる人は、画面ごとにログインする。§14.2） */
   role: ScreenRole;
-  /** エポックミリ秒 */
+  /** アクセストークンの期限（エポックミリ秒） */
   expiresAt: number;
+  /** ログインした時刻（エポックミリ秒）。ここから SESSION_MAX_MS でログインを終える（更新しない） */
+  loginAt?: number;
 }
+
+/** ログインから再ログイン（パスコードの入力）までの上限（docs/design.md §4.2）。リフレッシュトークンの期限と同じ */
+export const SESSION_MAX_MS = 8 * 60 * 60 * 1000;
+/** アクセストークンの期限がこれより近ければ、API を呼ぶ前に更新する */
+export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 // ブラウザ（タブ）を閉じたら消える sessionStorage を使う。
 // 再訪時は必ず OTP による再ログインとなる（要件）。localStorage は使わない。
@@ -28,6 +35,34 @@ export function createSession(
     tokens,
     user: { sub: user.sub, name: user.name, roles: [...user.roles] },
     role,
+    expiresAt: now + tokens.expiresIn * 1000,
+    loginAt: now,
+  };
+}
+
+/** アクセストークンの期限が近い（API を呼ぶ前に更新したい） */
+export function needsRefresh(session: Session, now: number = Date.now()): boolean {
+  return now >= session.expiresAt - REFRESH_MARGIN_MS;
+}
+
+/** リフレッシュトークンで更新できる（ログインから 8 時間以内。ログインした時刻を持たない古い形は更新しない） */
+export function canRefresh(session: Session, now: number = Date.now()): boolean {
+  return (
+    Boolean(session.tokens.refreshToken) &&
+    session.loginAt !== undefined &&
+    now < session.loginAt + SESSION_MAX_MS
+  );
+}
+
+/** 更新したトークンでセッションを作り直す（リフレッシュトークン・ログインした時刻は引き継ぐ） */
+export function withTokens(
+  session: Session,
+  tokens: AuthTokens,
+  now: number = Date.now(),
+): Session {
+  return {
+    ...session,
+    tokens: { ...tokens, refreshToken: tokens.refreshToken ?? session.tokens.refreshToken },
     expiresAt: now + tokens.expiresIn * 1000,
   };
 }
@@ -49,7 +84,8 @@ export function loadSession(): Session | undefined {
     // 旧形式（ロールが 1 つの形式など）のセッションは破棄して再ログインさせる
     if (!session.role || !Array.isArray(session.user?.roles)) return undefined;
     if (!session.user.roles.includes(session.role)) return undefined;
-    return isExpired(session) ? undefined : session;
+    // アクセストークンが切れていても、ログインから 8 時間以内なら次の呼び出しで更新する
+    return isExpired(session) && !canRefresh(session) ? undefined : session;
   } catch {
     return undefined;
   }

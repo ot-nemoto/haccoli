@@ -142,15 +142,16 @@ describe("Cognito（docs/design.md §4.2）", () => {
     expect(p.EnableTokenRevocation).toBe(true);
   });
 
-  it("トークンはどれも 60 分で、利用者は自分の属性（氏名など）を書き換えられない", () => {
+  it("アクセス・ID トークンは 60 分、リフレッシュトークンは 8 時間で、利用者は自分の属性（氏名など）を書き換えられない", () => {
     const p = resourcesOf(prod, "AWS::Cognito::UserPoolClient")[0]?.Properties;
     expect(p.TokenValidityUnits).toEqual({
       AccessToken: "minutes",
       IdToken: "minutes",
       RefreshToken: "minutes",
     });
+    // リフレッシュトークンの期限が、ログインから再ログインまでの上限（docs/design.md §4.2）
     expect([p.AccessTokenValidity, p.IdTokenValidity, p.RefreshTokenValidity]).toEqual([
-      60, 60, 60,
+      60, 60, 480,
     ]);
     expect(p.WriteAttributes).toEqual([]);
   });

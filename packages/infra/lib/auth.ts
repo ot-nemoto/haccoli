@@ -60,8 +60,9 @@ export class Auth extends Construct {
       enableTokenRevocation: true,
       accessTokenValidity: Duration.minutes(60),
       idTokenValidity: Duration.minutes(60),
-      // 「再ログインの度に OTP」を担保するため最短に。SPA はリフレッシュしない
-      refreshTokenValidity: Duration.minutes(60),
+      // ログインから 8 時間まで、画面がアクセストークンを更新する（操作中の延長）。8 時間を過ぎたら、
+      // またはブラウザ（タブ）を閉じたら、OTP で再ログイン（docs/design.md §4.2）
+      refreshTokenValidity: Duration.hours(8),
       readAttributes: new cognito.ClientAttributes().withStandardAttributes({
         email: true,
         emailVerified: true,
