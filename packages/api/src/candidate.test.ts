@@ -31,7 +31,13 @@ const exam = {
   title: "課題",
   intro: "# はじめに",
   questions: [
-    { qid: "q1", type: "text", body: "問1", maxLength: 100, rubric: { body: "秘密の基準" } },
+    {
+      qid: "q1",
+      type: "text",
+      body: "問1",
+      maxLength: 100,
+      evaluation: { scale: 3, comment: false },
+    },
     {
       qid: "q2",
       type: "choice",
@@ -41,6 +47,7 @@ const exam = {
         { id: "a", label: "A" },
         { id: "b", label: "B" },
       ],
+      // Step 10 より前の版の採点情報も、候補者には返さない
       rubric: { correct: ["a"], points: 5 },
     },
     { qid: "q3", type: "file", body: "問3", file: { maxSizeMB: 20, extensions: [".zip"] } },
@@ -115,7 +122,7 @@ describe("GET /attempts", () => {
 });
 
 describe("GET /attempts/:id", () => {
-  it("問題と回答を返し、rubric は含めない", async () => {
+  it("問題と回答を返し、評価の設定・採点情報（rubric）は含めない", async () => {
     setup({}, [{ SK: "ANS#q1", qid: "q1", content: { text: "回答" }, version: 2, updatedAt: NOW }]);
     const res = await call("/attempts/at1");
     expect(res.status).toBe(200);
@@ -130,6 +137,8 @@ describe("GET /attempts/:id", () => {
     expect(text).not.toContain("rubric");
     expect(text).not.toContain("秘密の基準");
     expect(text).not.toContain("correct");
+    expect(text).not.toContain("evaluation");
+    expect(text).not.toContain("scale");
   });
 
   it("開始前は問題を返さない", async () => {

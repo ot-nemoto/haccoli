@@ -97,6 +97,50 @@ describe("exportResultsCsv", () => {
     });
   });
 
+  it("段階数は受験の版ごとに出し、その版に無い問題は空にする。どの版にもコメント欄が無い問題はコメントの列を出さない", async () => {
+    const examId = "ex-scales";
+    const meta = (id: string, examVersion: number) => ({
+      PK: `ATTEMPT#${id}`,
+      SK: "META",
+      type: "Attempt",
+      attemptId: id,
+      candidateSub: "c1",
+      candidateName: "候補",
+      examId,
+      examVersion,
+      examTitle: "課題",
+      status: "NOT_STARTED",
+      issuedAt: `2026-11-0${examVersion}T00:00:00.000Z`,
+      deadlineAt: "2099-11-30T14:59:59.999Z",
+    });
+    const def = (questions: object[]) => ({
+      Item: { definition: { examId, title: "課題", intro: "", questions } },
+    });
+    const text = (qid: string, scale: number, comment: boolean) => ({
+      qid,
+      type: "text",
+      body: "b",
+      maxLength: 10,
+      evaluation: { scale, comment },
+    });
+    ddbMock.on(ScanCommand).resolves({ Items: [meta("a1", 1), meta("a2", 2)] });
+    ddbMock.on(QueryCommand).callsFake((i) => {
+      const id = String(i.ExpressionAttributeValues[":pk"]).replace("ATTEMPT#", "");
+      return { Items: [meta(id, id === "a1" ? 1 : 2)] };
+    });
+    ddbMock
+      .on(GetCommand, { Key: { PK: `EXAM#${examId}`, SK: "V#000001" } })
+      .resolves(def([text("q1", 3, false)]))
+      .on(GetCommand, { Key: { PK: `EXAM#${examId}`, SK: "V#000002" } })
+      .resolves(def([text("q1", 5, false), text("q2", 3, true)]));
+    const lines = (await exportResultsCsv(deps, examId)).csv.split("\r\n");
+    expect(lines[0]).toBe(
+      "\uFEFFattemptId,examVersion,candidateName,candidateEmail,attemptStatus,submittedAt,graderName,graderEmail,gradeStatus,finalizedAt,q1_level,q1_scale,q2_level,q2_scale,q2_comment,overallComment",
+    );
+    expect(lines[1]?.split(",").slice(10)).toEqual(["", "3", "", "", "", ""]);
+    expect(lines[2]?.split(",").slice(10)).toEqual(["", "5", "", "3", "", ""]);
+  });
+
   it("記録できなければ結果を渡さない", async () => {
     ddbMock.on(PutCommand).rejects(new Error("denied"));
     await expect(exportResultsCsv(deps, "ex")).rejects.toThrow("denied");
@@ -130,7 +174,7 @@ describe("resultsCsv", () => {
       graderEmail: "g@example.com",
       grade: {
         graderSub: "g1",
-        items: { q1: { score: 3, comment: "良い,です" }, q2: { score: 1.5 } },
+        items: { q1: { level: 4, comment: "良い,です" }, q2: { level: 2 } },
         overallComment: "=SUM(A1)",
         version: 2,
         updatedAt: "2026-11-22T00:00:00.000Z",
@@ -141,12 +185,17 @@ describe("resultsCsv", () => {
   ];
 
   it("CLI の result:export と同じ形式（列・BOM・CRLF・引用・式の無害化）", () => {
-    expect(resultsCsv([{ qid: "q1", points: 5 }, { qid: "q2" }], rows)).toBe(
+    const questions = [
+      { qid: "q1", scales: { 2: 5 }, comment: true },
+      // コメント欄がどの版にも無い問題は、コメントの列を出さない
+      { qid: "q2", scales: { 2: 3 }, comment: false },
+    ];
+    expect(resultsCsv(questions, rows)).toBe(
       "\uFEFF" +
         [
-          "attemptId,examVersion,candidateName,candidateEmail,attemptStatus,submittedAt,graderName,graderEmail,gradeStatus,finalizedAt,totalScore,q1_score(/5),q1_comment,q2_score,q2_comment,overallComment",
-          'a1,2,候補 花子,c@example.com,GRADED（採点完了）,2026-11-20T00:00:00.000Z,採点 太郎,g@example.com,DONE（確定）,2026-11-22T00:00:00.000Z,4.5,3,"良い,です",1.5,,\'=SUM(A1)',
-          "a2,2,候補 花子,,EXPIRED（期限切れ（未提出））,2026-11-20T00:00:00.000Z,,,,,,,,,,",
+          "attemptId,examVersion,candidateName,candidateEmail,attemptStatus,submittedAt,graderName,graderEmail,gradeStatus,finalizedAt,q1_level,q1_scale,q1_comment,q2_level,q2_scale,overallComment",
+          'a1,2,候補 花子,c@example.com,GRADED（採点完了）,2026-11-20T00:00:00.000Z,採点 太郎,g@example.com,DONE（確定）,2026-11-22T00:00:00.000Z,4,5,"良い,です",2,3,\'=SUM(A1)',
+          "a2,2,候補 花子,,EXPIRED（期限切れ（未提出））,2026-11-20T00:00:00.000Z,,,,,,5,,,3,",
         ].join("\r\n") +
         "\r\n",
     );

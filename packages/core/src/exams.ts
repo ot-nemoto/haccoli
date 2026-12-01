@@ -7,7 +7,7 @@ import {
   TransactWriteCommand,
   type TransactWriteCommandInput,
 } from "@aws-sdk/lib-dynamodb";
-import type { ExamDefinition } from "@haccoli/shared";
+import { type ExamDefinition, normalizeDefinition } from "@haccoli/shared";
 import { examDefinitionSchema } from "@haccoli/shared/schemas";
 import { type AuditDeps, auditPut } from "./audit.js";
 import { ValidationError } from "./errors.js";
@@ -26,7 +26,7 @@ export interface DataDeps {
 const MAX_DEFINITION_BYTES = 350_000;
 
 /**
- * exams/<examId>/ を読み込み、本文ファイル参照（intro / questions[].body / rubric.body）を
+ * exams/<examId>/ を読み込み、本文ファイル参照（intro / questions[].body）を
  * 展開して検証する（docs/design.md §5）。
  */
 export async function loadExamDir(dir: string): Promise<ExamDefinition> {
@@ -60,21 +60,7 @@ export async function loadExamDir(dir: string): Promise<ExamDefinition> {
   const questions = await Promise.all(
     raw.questions.map(async (q: Record<string, unknown>, i: number) => {
       const label = `questions[${i}]`;
-      const rubric = q.rubric as Record<string, unknown> | undefined;
-      return {
-        ...q,
-        body: await readText(q.body, `${label}.body`),
-        ...(rubric
-          ? {
-              rubric: {
-                ...rubric,
-                ...(rubric.body !== undefined
-                  ? { body: await readText(rubric.body, `${label}.rubric.body`) }
-                  : {}),
-              },
-            }
-          : {}),
-      };
+      return { ...q, body: await readText(q.body, `${label}.body`) };
     }),
   );
 
@@ -234,8 +220,10 @@ export async function getExamVersion(
   const res = await deps.ddb.send(
     new GetCommand({ TableName: deps.tableName, Key: keys.examVersion(examId, version) }),
   );
-  if (!res.Item) return undefined;
-  const def = res.Item.definition as ExamDefinition;
+  const stored = res.Item?.definition as ExamDefinition | undefined;
+  if (!stored) return undefined;
+  // Step 10 より前の版は採点情報（rubric）を持ち、評価の設定が無い。今の形にして返す（§15.9）
+  const def = normalizeDefinition(stored);
   versionCache.set(cacheKey, def);
   return def;
 }

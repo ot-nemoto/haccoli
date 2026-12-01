@@ -16,7 +16,10 @@ import { getUserBySub } from "./users.js";
 
 export interface ResultQuestion {
   qid: string;
-  points?: number;
+  /** 版ごとの段階数（その版に無い問題は無い） */
+  scales: Record<number, number>;
+  /** どれかの版でコメント欄がある（無ければコメントの列を出さない） */
+  comment: boolean;
 }
 
 /** 採点結果の 1 行（受験 × 採点者。未割り当ての受験は採点者なしで 1 行） */
@@ -66,12 +69,13 @@ async function collectResults(
   for (const v of versions) {
     const exam = await getExamVersion(deps, examId, v);
     for (const q of exam?.questions ?? []) {
-      if (!questions.some((x) => x.qid === q.qid)) {
-        questions.push({
-          qid: q.qid,
-          ...(q.rubric?.points !== undefined ? { points: q.rubric.points } : {}),
-        });
+      let rq = questions.find((x) => x.qid === q.qid);
+      if (!rq) {
+        rq = { qid: q.qid, scales: {}, comment: false };
+        questions.push(rq);
       }
+      rq.scales[v] = q.evaluation.scale;
+      rq.comment ||= q.evaluation.comment;
     }
   }
 
@@ -169,7 +173,8 @@ async function mapLimit<T, R>(
 
 /**
  * 採点結果の CSV（CLI の result:export と管理者 API で同じ形式。docs/design.md §8）。
- * 受験 × 採点者ごとに 1 行。問題ごとの点数・コメントの列は questions の順。
+ * 受験 × 採点者ごとに 1 行。問題ごとの評価・段階数・コメントの列は questions の順（§15.8）。
+ * 段階数は受験の版によって違うことがあるため、行ごとに出す。コメント欄がどの版にも無い問題は、コメントの列を出さない
  */
 export function resultsCsv(questions: ResultQuestion[], rows: ResultRow[]): string {
   const header = [
@@ -183,18 +188,15 @@ export function resultsCsv(questions: ResultQuestion[], rows: ResultRow[]): stri
     "graderEmail",
     "gradeStatus",
     "finalizedAt",
-    "totalScore",
     ...questions.flatMap((q) => [
-      `${q.qid}_score${q.points !== undefined ? `(/${q.points})` : ""}`,
-      `${q.qid}_comment`,
+      `${q.qid}_level`,
+      `${q.qid}_scale`,
+      ...(q.comment ? [`${q.qid}_comment`] : []),
     ]),
     "overallComment",
   ];
   const body = rows.map((r) => {
     const items = r.grade?.items ?? {};
-    const scores = Object.values(items)
-      .map((i) => i.score)
-      .filter((s): s is number => s !== undefined);
     return [
       r.attempt.attemptId,
       r.attempt.examVersion,
@@ -208,8 +210,11 @@ export function resultsCsv(questions: ResultQuestion[], rows: ResultRow[]): stri
         ? `${r.assignment.status}（${ASSIGNMENT_STATUS_LABELS[r.assignment.status]}）`
         : undefined,
       r.assignment?.finalizedAt,
-      scores.length > 0 ? scores.reduce((a, b) => a + b, 0) : undefined,
-      ...questions.flatMap((q) => [items[q.qid]?.score, items[q.qid]?.comment]),
+      ...questions.flatMap((q) => [
+        items[q.qid]?.level,
+        q.scales[r.attempt.examVersion],
+        ...(q.comment ? [items[q.qid]?.comment] : []),
+      ]),
       r.grade?.overallComment || undefined,
     ];
   });
