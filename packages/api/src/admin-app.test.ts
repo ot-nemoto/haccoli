@@ -897,7 +897,7 @@ describe("GET /api/admin/attempts/:attemptId", () => {
       intro: "説明",
       // Step 10 より前の版の採点情報（rubric）は除き、評価の設定は省略時の設定にする
       sections: [
-        { title: "問題", questions: [{ qid: "q1", evaluation: { scale: 3, comment: true } }] },
+        { title: "問題", questions: [{ qid: "q1", evaluation: { scale: 5, comment: true } }] },
       ],
       answers: { q1: { updatedAt: "u1" } },
     });

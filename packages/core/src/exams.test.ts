@@ -219,7 +219,7 @@ describe("getExamVersion", () => {
       type: "text",
       body: "b",
       maxLength: 10,
-      evaluation: { scale: 3, comment: true },
+      evaluation: { scale: 5, comment: true },
     });
     expect(def?.sections[0]?.questions[1]?.evaluation).toEqual({ scale: 3, comment: false });
     // 今の形にした定義は、公開の検証も通る

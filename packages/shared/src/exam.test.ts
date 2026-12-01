@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_EVALUATION,
   normalizeDefinition,
   questionLabels,
   questionNumbers,
@@ -44,8 +45,21 @@ describe("セクションと番号（docs/design.md §16）", () => {
     expect(d.sections[0]?.title).toBe("問題");
     expect(d.sections[0]?.questions[0]).toEqual({
       ...q("a"),
-      evaluation: { scale: 3, comment: true },
+      evaluation: { scale: 5, comment: true },
     });
+  });
+
+  it("保存済みの古いデータは 5 段階で補い（v1.3 で初期値を変えてもさかのぼらない）、指定すれば新しい初期値（3 段階）で補う", () => {
+    const old = {
+      examId: "ex",
+      title: "t",
+      intro: "",
+      sections: [{ title: "s", questions: [q("a")] }],
+    };
+    const ev = (d: typeof old) =>
+      (d.sections[0]?.questions[0] as { evaluation?: unknown } | undefined)?.evaluation;
+    expect(ev(normalizeDefinition(old))).toEqual({ scale: 5, comment: true });
+    expect(ev(normalizeDefinition(old, DEFAULT_EVALUATION))).toEqual({ scale: 3, comment: true });
   });
 
   it("今の形はそのまま（問題の評価の設定だけ補う）", () => {
@@ -58,7 +72,7 @@ describe("セクションと番号（docs/design.md §16）", () => {
     const evaluations = questionsOf(d).map(
       (x) => (x as { evaluation?: { scale: number } }).evaluation,
     );
-    expect(evaluations.every((e) => e?.scale === 3)).toBe(true);
+    expect(evaluations.every((e) => e?.scale === 5)).toBe(true);
   });
 
   it("候補者には見出し・説明文と、評価の設定を除いた問題を渡す", () => {
