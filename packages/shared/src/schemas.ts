@@ -19,7 +19,7 @@ const scaleSchema = z.union([z.literal(3), z.literal(5)]);
 
 /**
  * 問題ごとの評価の設定（docs/design.md §15.2）。候補者向け API では除外する。
- * 省略時は 5 段階・コメントあり。配点・正解・採点基準（rubric）は持たない
+ * 省略時は 3 段階・コメントあり。配点・正解・採点基準（rubric）は持たない
  */
 export const evaluationSchema = z
   .object({

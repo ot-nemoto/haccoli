@@ -50,11 +50,11 @@ describe("課題の編集", () => {
     expect(nextOptionId(["b"])).toBe("a");
   });
 
-  it("新しい問題は、評価の設定を省略時の設定（5 段階・コメントあり）にする", () => {
-    expect(newQuestion("text", []).evaluation).toEqual({ scale: 5, comment: true });
+  it("新しい問題は、評価の設定を省略時の設定（3 段階・コメントあり）にする", () => {
+    expect(newQuestion("text", []).evaluation).toEqual({ scale: 3, comment: true });
     // 設定の無い問題・足りない項目は、省略時の設定として扱う
-    expect(evaluationOf({})).toEqual({ scale: 5, comment: true });
-    expect(evaluationOf({ evaluation: { scale: 3 } })).toEqual({ scale: 3, comment: true });
+    expect(evaluationOf({})).toEqual({ scale: 3, comment: true });
+    expect(evaluationOf({ evaluation: { scale: 5 } })).toEqual({ scale: 5, comment: true });
   });
 
   it("回答形式を変えると、使わない項目を消し、使う項目を既定値で補う。評価の設定は残す", () => {

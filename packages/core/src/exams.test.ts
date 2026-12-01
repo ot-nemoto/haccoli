@@ -66,10 +66,10 @@ describe("loadExamDir", () => {
       maxLength: 20000,
       evaluation: { scale: 3, comment: false },
     });
-    // 評価の設定を省略したら 5 段階・コメントあり（docs/design.md §15.2）
+    // 評価の設定を省略したら 3 段階・コメントあり（docs/design.md §15.2）
     expect(def.sections[1]?.questions[0]).toMatchObject({
       multiple: false,
-      evaluation: { scale: 5, comment: true },
+      evaluation: { scale: 3, comment: true },
     });
   });
 

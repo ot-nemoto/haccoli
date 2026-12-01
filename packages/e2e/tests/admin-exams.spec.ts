@@ -82,10 +82,9 @@ test.describe
       );
       await q1.getByLabel("最大文字数").fill("2000");
       await expect(page.getByRole("region", { name: "保存できない値" })).toHaveCount(0);
-      // 評価の設定（docs/design.md §15.2）。新しい問題は 5 段階・コメント欄あり
-      await expect(q1.getByLabel("評価の段階")).toHaveValue("5");
+      // 評価の設定（docs/design.md §15.2）。新しい問題は 3 段階・コメント欄あり
+      await expect(q1.getByLabel("評価の段階")).toHaveValue("3");
       await expect(q1.getByLabel("採点者のコメント欄を出す")).toBeChecked();
-      await q1.getByLabel("評価の段階").selectOption("3");
       await q1.getByLabel("採点者のコメント欄を出す").uncheck();
       // 配点・正解・採点基準の欄は無い
       await expect(q1.getByLabel("配点")).toHaveCount(0);
@@ -99,6 +98,8 @@ test.describe
       await s1.getByRole("button", { name: "問題を追加" }).click();
       const q2 = page.getByRole("region", { name: "1-2", exact: true });
       await q2.getByLabel("問題文（Markdown）").fill("HTTP で冪等なメソッドを選んでください。");
+      await expect(q2.getByLabel("評価の段階")).toHaveValue("3");
+      await q2.getByLabel("評価の段階").selectOption("5");
       await q2.getByLabel("複数選択できる").check();
       await q2.getByLabel("選択肢 1 の表示").fill("GET");
       await q2.getByLabel("選択肢 2 の表示").fill("POST");
