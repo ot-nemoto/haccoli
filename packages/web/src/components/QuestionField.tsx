@@ -31,7 +31,8 @@ export function emptyContent(q: CandidateQuestion): AnswerContent {
 
 /** 問題 1 問分（問題文・回答欄・保存状態） */
 export function QuestionField(props: {
-  index: number;
+  /** 問題の番号（「1-1」の形。docs/design.md §16.1） */
+  label: string;
   question: CandidateQuestion;
   field: FieldState;
   readOnly: boolean;
@@ -41,14 +42,15 @@ export function QuestionField(props: {
 }) {
   const { question: q, field } = props;
   return (
-    <section className="question" id={`q-${q.qid}`}>
+    <section className="question" id={`q-${q.qid}`} aria-label={props.label}>
+      <h3 className="question-number">{props.label}</h3>
       <Markdown>{q.body}</Markdown>
       {q.type === "text" && "text" in field.content && (
         <TextAnswer
           value={field.content.text}
           maxLength={q.maxLength}
           readOnly={props.readOnly}
-          label={`問 ${props.index + 1} の回答`}
+          label={`${props.label} の回答`}
           onChange={(text) => props.onChange({ text })}
         />
       )}

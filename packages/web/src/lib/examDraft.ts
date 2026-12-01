@@ -3,9 +3,13 @@ import {
   type CandidateQuestion,
   DEFAULT_EVALUATION,
   type DraftQuestion,
+  type DraftSection,
   type Evaluation,
   type ExamDefinition,
   type ExamDraftDefinition,
+  MAX_QUESTIONS,
+  MAX_SECTIONS,
+  questionsOf,
 } from "@haccoli/shared";
 
 /** 課題の編集画面の計算（docs/design.md §14.5・§14.7） */
@@ -28,8 +32,139 @@ export function toDraft(def: ExamDefinition): ExamDraftDefinition {
 }
 
 /** 新しい課題の最初の下書き */
+/** 新しい課題は、見出しが空のセクション 1 つと、問題 1 つから始める（docs/design.md §16.2） */
 export function emptyDraft(examId: string, title: string): ExamDraftDefinition {
-  return { examId, title, intro: "", questions: [newQuestion("text", [])] };
+  return {
+    examId,
+    title,
+    intro: "",
+    sections: [{ title: "", questions: [newQuestion("text", [])] }],
+  };
+}
+
+// ---- セクション（docs/design.md §16.3） ----
+
+export { MAX_QUESTIONS, MAX_SECTIONS };
+
+/** 課題全体の qid（セクションをまたぐ。qid は全体で重ならないようにする） */
+export function allQids(def: ExamDraftDefinition): string[] {
+  return questionsOf(def).map((q) => q.qid);
+}
+
+/** 問題の数（全体） */
+export function questionCount(def: ExamDraftDefinition): number {
+  return questionsOf(def).length;
+}
+
+const withSection = (
+  def: ExamDraftDefinition,
+  si: number,
+  f: (s: DraftSection) => DraftSection,
+): ExamDraftDefinition => ({
+  ...def,
+  sections: def.sections.map((s, i) => (i === si ? f(s) : s)),
+});
+
+/** セクションの見出し・説明文を変える */
+export function updateSection(
+  def: ExamDraftDefinition,
+  si: number,
+  patch: Partial<Pick<DraftSection, "title" | "body">>,
+): ExamDraftDefinition {
+  return withSection(def, si, (s) => {
+    const next = { ...s, ...patch };
+    if (!next.body) delete next.body;
+    return next;
+  });
+}
+
+/** 末尾に、見出しが空で問題の無いセクションを足す */
+export function addSection(def: ExamDraftDefinition): ExamDraftDefinition {
+  return { ...def, sections: [...def.sections, { title: "", questions: [] }] };
+}
+
+/** セクションを削除できるか：中に問題が無く、最後の 1 つではない */
+export function canRemoveSection(def: ExamDraftDefinition, si: number): boolean {
+  return def.sections.length > 1 && def.sections[si]?.questions.length === 0;
+}
+
+export function removeSection(def: ExamDraftDefinition, si: number): ExamDraftDefinition {
+  if (!canRemoveSection(def, si)) return def;
+  return { ...def, sections: def.sections.filter((_, i) => i !== si) };
+}
+
+export function moveSection(
+  def: ExamDraftDefinition,
+  si: number,
+  delta: number,
+): ExamDraftDefinition {
+  return { ...def, sections: move(def.sections, si, delta) };
+}
+
+/** セクションの末尾に問題を足す（qid は課題全体で使われていないもの） */
+export function addQuestion(
+  def: ExamDraftDefinition,
+  si: number,
+  type: QuestionType,
+): ExamDraftDefinition {
+  const q = newQuestion(type, allQids(def));
+  return withSection(def, si, (s) => ({ ...s, questions: [...s.questions, q] }));
+}
+
+export function updateQuestion(
+  def: ExamDraftDefinition,
+  si: number,
+  qi: number,
+  q: DraftQuestion,
+): ExamDraftDefinition {
+  return withSection(def, si, (s) => ({
+    ...s,
+    questions: s.questions.map((x, j) => (j === qi ? q : x)),
+  }));
+}
+
+export function removeQuestion(
+  def: ExamDraftDefinition,
+  si: number,
+  qi: number,
+): ExamDraftDefinition {
+  return withSection(def, si, (s) => ({ ...s, questions: s.questions.filter((_, j) => j !== qi) }));
+}
+
+/**
+ * 問題を上へ（-1）・下へ（+1）動かす。セクションの先頭を上へ動かすと前のセクションの末尾へ、
+ * 末尾を下へ動かすと次のセクションの先頭へ移る（境目をまたぐ）
+ */
+export function moveQuestion(
+  def: ExamDraftDefinition,
+  si: number,
+  qi: number,
+  delta: -1 | 1,
+): ExamDraftDefinition {
+  const section = def.sections[si];
+  const q = section?.questions[qi];
+  if (!section || !q) return def;
+  const j = qi + delta;
+  if (j >= 0 && j < section.questions.length) {
+    return withSection(def, si, (s) => ({ ...s, questions: move(s.questions, qi, delta) }));
+  }
+  const target = si + delta;
+  if (target < 0 || target >= def.sections.length) return def;
+  const removed = removeQuestion(def, si, qi);
+  return withSection(removed, target, (s) => ({
+    ...s,
+    questions: delta < 0 ? [...s.questions, q] : [q, ...s.questions],
+  }));
+}
+
+/** 問題を上へ・下へ動かせるか（課題全体の先頭・末尾でなければ動かせる） */
+export function canMoveQuestion(
+  def: ExamDraftDefinition,
+  si: number,
+  qi: number,
+  delta: -1 | 1,
+): boolean {
+  return moveQuestion(def, si, qi, delta) !== def;
 }
 
 /** まだ使われていない qid（q1, q2, …） */
@@ -172,7 +307,6 @@ export function setMultiple(q: DraftQuestion, multiple: boolean): DraftQuestion 
 // ---- 保存の前の確認 ----
 
 /** 下書きの形の上限（packages/shared の examDraftSchema と同じ） */
-export const MAX_QUESTIONS = 100;
 export const MAX_OPTIONS = 50;
 const MAX_TEXT = 100_000;
 
@@ -184,31 +318,42 @@ export function draftInputErrors(def: ExamDraftDefinition): string[] {
   const errors: string[] = [];
   if (def.title.length > 200) errors.push("題名: 200 文字以内にしてください");
   if (def.intro.length > MAX_TEXT) errors.push("冒頭説明: 長すぎます");
-  if (def.questions.length > MAX_QUESTIONS) {
-    errors.push(`問題: ${MAX_QUESTIONS} 問までにしてください`);
+  if (def.sections.length > MAX_SECTIONS) {
+    errors.push(`セクション: ${MAX_SECTIONS} 個までにしてください`);
   }
-  def.questions.forEach((q, i) => {
-    const at = `問 ${i + 1}`;
-    if (q.qid.length > 63) errors.push(`${at}の問題 ID: 63 文字以内にしてください`);
-    if (q.body.length > MAX_TEXT) errors.push(`${at}の問題文: 長すぎます`);
-    if (
-      q.maxLength !== undefined &&
-      !(Number.isInteger(q.maxLength) && q.maxLength >= 1 && q.maxLength <= MAX_TEXT)
-    ) {
-      errors.push(`${at}の最大文字数: 1〜${MAX_TEXT.toLocaleString()} の整数を入れてください`);
-    }
-    const size = q.file?.maxSizeMB;
-    if (size !== undefined && !(Number.isFinite(size) && size > 0 && size <= 20)) {
-      errors.push(`${at}の最大サイズ: 20 MB 以下の正の数を入れてください`);
-    }
-    if ((q.options?.length ?? 0) > MAX_OPTIONS) {
-      errors.push(`${at}の選択肢: ${MAX_OPTIONS} 個までにしてください`);
-    }
-    q.options?.forEach((o, j) => {
-      if (o.id.length > 63) errors.push(`${at}の選択肢 ${j + 1}の ID: 63 文字以内にしてください`);
-      if (o.label.length > 1_000) {
-        errors.push(`${at}の選択肢 ${j + 1}の表示: 1,000 文字以内にしてください`);
+  if (questionCount(def) > MAX_QUESTIONS) {
+    errors.push(`問題: 全体で ${MAX_QUESTIONS} 問までにしてください`);
+  }
+  def.sections.forEach((section, si) => {
+    const at = `セクション ${si + 1}`;
+    if (section.title.length > 200) errors.push(`${at}の見出し: 200 文字以内にしてください`);
+    if ((section.body?.length ?? 0) > MAX_TEXT) errors.push(`${at}の説明文: 長すぎます`);
+  });
+  def.sections.forEach((section, si) => {
+    section.questions.forEach((q, qi) => {
+      // 番号は「1-1」の形（docs/design.md §16.1）
+      const at = `${si + 1}-${qi + 1}`;
+      if (q.qid.length > 63) errors.push(`${at}の問題 ID: 63 文字以内にしてください`);
+      if (q.body.length > MAX_TEXT) errors.push(`${at}の問題文: 長すぎます`);
+      if (
+        q.maxLength !== undefined &&
+        !(Number.isInteger(q.maxLength) && q.maxLength >= 1 && q.maxLength <= MAX_TEXT)
+      ) {
+        errors.push(`${at}の最大文字数: 1〜${MAX_TEXT.toLocaleString()} の整数を入れてください`);
       }
+      const size = q.file?.maxSizeMB;
+      if (size !== undefined && !(Number.isFinite(size) && size > 0 && size <= 20)) {
+        errors.push(`${at}の最大サイズ: 20 MB 以下の正の数を入れてください`);
+      }
+      if ((q.options?.length ?? 0) > MAX_OPTIONS) {
+        errors.push(`${at}の選択肢: ${MAX_OPTIONS} 個までにしてください`);
+      }
+      q.options?.forEach((o, j) => {
+        if (o.id.length > 63) errors.push(`${at}の選択肢 ${j + 1}の ID: 63 文字以内にしてください`);
+        if (o.label.length > 1_000) {
+          errors.push(`${at}の選択肢 ${j + 1}の表示: 1,000 文字以内にしてください`);
+        }
+      });
     });
   });
   return errors;

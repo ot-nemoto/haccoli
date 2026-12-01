@@ -5,6 +5,8 @@ import {
   type AdminUser,
   ASSIGNMENT_STATUS_LABELS,
   type DownloadUrlResponse,
+  questionLabels,
+  sectionHeading,
 } from "@haccoli/shared";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -424,6 +426,8 @@ function Answers(props: {
   const graderName = (sub: string) =>
     detail.assignments.find((a) => a.graderSub === sub)?.graderName ?? sub;
   const gradeState = (g: { finalizedAt?: string }) => (g.finalizedAt ? "確定" : "下書き");
+  // 番号は「1-1」の形（docs/design.md §16.1）
+  const labels = questionLabels(detail);
 
   return (
     <section aria-label="回答と採点">
@@ -433,46 +437,57 @@ function Answers(props: {
         <summary>課題の冒頭説明</summary>
         <Markdown>{detail.intro}</Markdown>
       </details>
-      {detail.questions.map((q, i) => (
-        <section key={q.qid} className="grade-row" aria-label={`問 ${i + 1}`}>
-          <div className="grade-answer">
-            <h3>問 {i + 1}</h3>
-            <Markdown>{q.body}</Markdown>
-            <h4>回答</h4>
-            <AnswerView
-              question={q}
-              content={detail.answers[q.qid]?.content}
-              onDownload={() => props.onDownload(q.qid)}
-            />
-          </div>
-          <div className="grade-input">
-            <h4>評価</h4>
-            <p className="muted">{evaluationLabel(q.evaluation)}</p>
-            {detail.grades.length === 0 ? (
-              <p className="muted">まだ採点はありません。</p>
-            ) : (
-              <dl className="detail">
-                {detail.grades.map((g) => {
-                  const item = g.items[q.qid];
-                  return (
-                    <div key={g.graderSub}>
-                      <dt>
-                        {graderName(g.graderSub)}（{gradeState(g)}）
-                      </dt>
-                      <dd>
-                        {g.legacy
-                          ? LEGACY_GRADE
-                          : item?.level !== undefined
-                            ? `${item.level} / ${q.evaluation.scale}`
-                            : "未評価"}
-                        {item?.comment && <span className="comment">：{item.comment}</span>}
-                      </dd>
-                    </div>
-                  );
-                })}
-              </dl>
-            )}
-          </div>
+      {detail.sections.map((section, si) => (
+        <section
+          // biome-ignore lint/suspicious/noArrayIndexKey: セクションは並びで識別する（ID を持たない。並びは変わらない）
+          key={si}
+          className="exam-section"
+          aria-label={sectionHeading(si, section.title)}
+        >
+          <h3>{sectionHeading(si, section.title)}</h3>
+          {section.body && <Markdown>{section.body}</Markdown>}
+          {section.questions.map((q) => (
+            <section key={q.qid} className="grade-row" aria-label={labels.get(q.qid)}>
+              <div className="grade-answer">
+                <h4>{labels.get(q.qid)}</h4>
+                <Markdown>{q.body}</Markdown>
+                <h5>回答</h5>
+                <AnswerView
+                  question={q}
+                  content={detail.answers[q.qid]?.content}
+                  onDownload={() => props.onDownload(q.qid)}
+                />
+              </div>
+              <div className="grade-input">
+                <h5>評価</h5>
+                <p className="muted">{evaluationLabel(q.evaluation)}</p>
+                {detail.grades.length === 0 ? (
+                  <p className="muted">まだ採点はありません。</p>
+                ) : (
+                  <dl className="detail">
+                    {detail.grades.map((g) => {
+                      const item = g.items[q.qid];
+                      return (
+                        <div key={g.graderSub}>
+                          <dt>
+                            {graderName(g.graderSub)}（{gradeState(g)}）
+                          </dt>
+                          <dd>
+                            {g.legacy
+                              ? LEGACY_GRADE
+                              : item?.level !== undefined
+                                ? `${item.level} / ${q.evaluation.scale}`
+                                : "未評価"}
+                            {item?.comment && <span className="comment">：{item.comment}</span>}
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                )}
+              </div>
+            </section>
+          ))}
         </section>
       ))}
       {detail.grades.length > 0 && (
