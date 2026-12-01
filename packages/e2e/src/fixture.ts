@@ -30,7 +30,7 @@ import {
   saveGrade,
   type UserProfile,
 } from "@haccoli/core";
-import type { MeResponse } from "@haccoli/shared";
+import { type MeResponse, questionsOf } from "@haccoli/shared";
 import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
 
 /**
@@ -373,7 +373,7 @@ async function settleAttempts(ctx: Context, candidateSub: string): Promise<void>
       const bundle = await getAttemptBundle(ctx.deps, attempt.attemptId);
       // 確定はすべての問題に評価があるときだけできる（docs/design.md §15.3）。いちばん低い評価を付ける
       const exam = await getAttemptExam(ctx.deps, attempt);
-      const items = Object.fromEntries(exam.questions.map((q) => [q.qid, { level: 1 }]));
+      const items = Object.fromEntries(questionsOf(exam).map((q) => [q.qid, { level: 1 }]));
       for (const a of bundle?.assignments ?? []) {
         if (a.status === "DONE") continue;
         if (a.graderSub !== grader?.sub) {

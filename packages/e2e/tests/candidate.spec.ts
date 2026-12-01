@@ -40,13 +40,13 @@ test.describe
       {
         await using s = await open(browser, f.candidate.session, `/exam/${f.attemptId}`);
         await s.page.getByRole("button", { name: "開始する" }).click();
-        await s.page.getByRole("textbox", { name: "問 1 の回答" }).fill(answer);
+        await s.page.getByRole("textbox", { name: "1-1 の回答" }).fill(answer);
         await s.page.getByRole("button", { name: "すべて保存" }).click();
         await expect(s.page.locator("#q-q1 .save-status")).toContainText("保存済み");
       }
       // 別の画面（タブの一時保存が無い状態）で開き直しても、サーバーに保存した内容が出る
       await using s = await open(browser, f.candidate.session, `/exam/${f.attemptId}`);
-      await expect(s.page.getByRole("textbox", { name: "問 1 の回答" })).toHaveValue(answer);
+      await expect(s.page.getByRole("textbox", { name: "1-1 の回答" })).toHaveValue(answer);
       await expect(s.page.getByRole("button", { name: "開始する" })).toHaveCount(0);
     });
 
@@ -65,7 +65,7 @@ test.describe
       expect(await attemptStatus(f)).toBe("SUBMITTED");
 
       await using s = await open(browser, f.candidate.session, `/exam/${f.attemptId}`);
-      const text = s.page.getByRole("textbox", { name: "問 1 の回答" });
+      const text = s.page.getByRole("textbox", { name: "1-1 の回答" });
       await expect(text).toHaveValue(answer);
       await expect(text).not.toBeEditable();
       // すべての問題の入力を止める（記述・選択・ファイル）

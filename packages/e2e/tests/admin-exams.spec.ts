@@ -55,12 +55,22 @@ test.describe
       await create.getByRole("button", { name: "作成して編集する" }).click();
       await expect(page).toHaveURL(new RegExp(`/admin/exams/${examId}$`));
 
-      // 最初の問題は問題文が空なので、公開の前に直すべき点が出る
+      // 新しい課題は、見出しが空のセクション 1 つと問題 1 つ（docs/design.md §16.2）。
+      // 見出しと問題文が空なので、公開の前に直すべき点が出る
       const problems = page.getByRole("region", { name: "公開の前に直すべき点" });
-      await expect(problems).toContainText("問 1の本文");
+      await expect(problems).toContainText("セクション 1の見出し");
+      await expect(problems).toContainText("1-1の本文");
       await expect(page.getByRole("button", { name: "公開する" })).toBeDisabled();
 
-      const q1 = page.getByRole("region", { name: "問 1", exact: true });
+      const s1 = page.getByRole("region", { name: "セクション 1", exact: true });
+      await s1.getByLabel("見出し").fill("基本問題");
+      await s1.getByLabel("説明文（Markdown。任意）").fill("基本の **問題** です。");
+      // 最後の 1 つのセクションは削除できない
+      await expect(
+        s1.locator(".question-editor-header").first().getByRole("button", { name: "削除" }),
+      ).toBeDisabled();
+
+      const q1 = page.getByRole("region", { name: "1-1", exact: true });
       await q1
         .getByLabel("問題文（Markdown）")
         .fill("あなたの好きな **アルゴリズム** を説明してください。");
@@ -68,7 +78,7 @@ test.describe
       await q1.getByLabel("最大文字数").fill("0");
       await page.getByRole("button", { name: "下書きを保存" }).click();
       await expect(page.getByRole("region", { name: "保存できない値" })).toContainText(
-        "問 1の最大文字数: 1〜100,000 の整数を入れてください",
+        "1-1の最大文字数: 1〜100,000 の整数を入れてください",
       );
       await q1.getByLabel("最大文字数").fill("2000");
       await expect(page.getByRole("region", { name: "保存できない値" })).toHaveCount(0);
@@ -81,13 +91,13 @@ test.describe
       await expect(q1.getByLabel("配点")).toHaveCount(0);
       await expect(q1.getByLabel(/採点基準/)).toHaveCount(0);
 
-      // 選択式の問題を足す
-      await page
+      // 選択式の問題を、セクション 1 の末尾に足す
+      await s1
         .getByRole("combobox", { name: "回答形式", exact: true })
         .last()
         .selectOption("choice");
-      await page.getByRole("button", { name: "問題を追加" }).click();
-      const q2 = page.getByRole("region", { name: "問 2", exact: true });
+      await s1.getByRole("button", { name: "問題を追加" }).click();
+      const q2 = page.getByRole("region", { name: "1-2", exact: true });
       await q2.getByLabel("問題文（Markdown）").fill("HTTP で冪等なメソッドを選んでください。");
       await q2.getByLabel("複数選択できる").check();
       await q2.getByLabel("選択肢 1 の表示").fill("GET");
@@ -104,6 +114,19 @@ test.describe
         .getByRole("button", { name: "削除" })
         .click();
       await expect(q2.getByLabel("選択肢 4 の表示")).toHaveCount(0);
+
+      // セクション 2 を足し、選択式の問題を「下へ」で境目をまたいで動かす（1-2 → 2-1）
+      await page.getByRole("button", { name: "セクションを追加" }).click();
+      const s2 = page.getByRole("region", { name: "セクション 2", exact: true });
+      await s2.getByLabel("見出し").fill("応用問題");
+      await q2.locator(".question-editor-header").getByRole("button", { name: "下へ" }).click();
+      const moved = page.getByRole("region", { name: "2-1", exact: true });
+      await expect(moved.getByLabel("選択肢 1 の表示")).toHaveValue("GET");
+      await expect(page.getByRole("region", { name: "1-2", exact: true })).toHaveCount(0);
+      // 中に問題があるセクションは削除できない
+      await expect(
+        s2.locator(".question-editor-header").first().getByRole("button", { name: "削除" }),
+      ).toBeDisabled();
       await expect(page.getByText("保存していない変更があります")).toBeVisible();
 
       await page.getByRole("button", { name: "下書きを保存" }).click();
@@ -138,6 +161,11 @@ test.describe
       await page.getByRole("tab", { name: "プレビュー" }).click();
       const preview = page.getByRole("region", { name: "プレビュー" });
       await expect(preview.getByRole("heading", { name: title })).toBeVisible();
+      // セクションの見出し・説明文と、「1-1」の番号（docs/design.md §16）
+      await expect(preview.getByRole("heading", { name: "1. 基本問題" })).toBeVisible();
+      await expect(preview.getByRole("heading", { name: "2. 応用問題" })).toBeVisible();
+      await expect(preview.locator("strong", { hasText: "問題" })).toBeVisible();
+      await expect(preview.getByRole("heading", { name: "2-1" })).toBeVisible();
       await expect(preview.locator("strong", { hasText: "アルゴリズム" })).toBeVisible();
       // 候補者と同じ回答欄（回答はできない）
       await expect(preview.getByRole("checkbox", { name: "PUT" })).toBeDisabled();
@@ -156,18 +184,21 @@ test.describe
 
       // 公開した版は、公開時の検証（既定値の補完を含む）を通った定義になっている
       const v1 = await getExamVersion(ctx.deps, examId, 1);
-      expect(v1?.questions.map((q) => q.qid)).toEqual(["q1", "q2"]);
-      expect(v1?.questions[0]).toMatchObject({
+      expect(v1?.sections.map((s) => [s.title, s.body, s.questions.map((q) => q.qid)])).toEqual([
+        ["基本問題", "基本の **問題** です。", ["q1"]],
+        ["応用問題", undefined, ["q2"]],
+      ]);
+      expect(v1?.sections[0]?.questions[0]).toMatchObject({
         type: "text",
         maxLength: 2000,
         evaluation: { scale: 3, comment: false },
       });
-      expect(v1?.questions[1]).toMatchObject({
+      expect(v1?.sections[1]?.questions[0]).toMatchObject({
         type: "choice",
         multiple: true,
         evaluation: { scale: 5, comment: true },
       });
-      expect(v1?.questions[1]).not.toHaveProperty("rubric");
+      expect(v1?.sections[1]?.questions[0]).not.toHaveProperty("rubric");
 
       await page.getByRole("link", { name: "課題の一覧へ" }).click();
       const row = page.getByRole("table", { name: "課題の一覧" }).getByRole("row").filter({
@@ -316,7 +347,7 @@ test.describe("管理画面の課題（下書きの版の保護）", () => {
       examId,
       title,
       intro: "",
-      questions: [{ qid: "q1", type: "text", body: "本文" }],
+      sections: [{ title: "見出し", questions: [{ qid: "q1", type: "text", body: "本文" }] }],
     });
 
   test.beforeAll(async () => {
