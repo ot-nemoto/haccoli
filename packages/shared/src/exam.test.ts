@@ -44,7 +44,7 @@ describe("セクションと番号（docs/design.md §16）", () => {
     expect(d.sections[0]?.title).toBe("問題");
     expect(d.sections[0]?.questions[0]).toEqual({
       ...q("a"),
-      evaluation: { scale: 5, comment: true },
+      evaluation: { scale: 3, comment: true },
     });
   });
 
@@ -58,7 +58,7 @@ describe("セクションと番号（docs/design.md §16）", () => {
     const evaluations = questionsOf(d).map(
       (x) => (x as { evaluation?: { scale: number } }).evaluation,
     );
-    expect(evaluations.every((e) => e?.scale === 5)).toBe(true);
+    expect(evaluations.every((e) => e?.scale === 3)).toBe(true);
   });
 
   it("候補者には見出し・説明文と、評価の設定を除いた問題を渡す", () => {

@@ -645,7 +645,7 @@ describe("Step 10 より前の課題（rubric あり・評価の設定なし。d
       view.latest?.sections[0]?.questions[0],
       view.draft?.definition.sections[0]?.questions[0],
     ]) {
-      expect(q).toMatchObject({ qid: "q1", evaluation: { scale: 5, comment: true } });
+      expect(q).toMatchObject({ qid: "q1", evaluation: { scale: 3, comment: true } });
       expect(q).not.toHaveProperty("rubric");
     }
     expect(view.draft?.problems).toEqual([]);
@@ -661,7 +661,7 @@ describe("Step 10 より前の課題（rubric あり・評価の設定なし。d
       version: 2,
     });
     const v2 = table.get(`EXAM#${examId}|V#000002`)?.definition as ExamDraftDefinition;
-    expect(v2.sections[0]?.questions[0]).toMatchObject({ evaluation: { scale: 5, comment: true } });
+    expect(v2.sections[0]?.questions[0]).toMatchObject({ evaluation: { scale: 3, comment: true } });
     expect(v2.sections[0]?.questions[0]).not.toHaveProperty("rubric");
     expect(v2.sections[0]?.title).toBe("問題");
   });

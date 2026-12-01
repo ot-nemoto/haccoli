@@ -25,7 +25,7 @@ export interface Evaluation {
 }
 
 /** 評価の設定を省略したときの設定 */
-export const DEFAULT_EVALUATION: Readonly<Evaluation> = { scale: 5, comment: true };
+export const DEFAULT_EVALUATION: Readonly<Evaluation> = { scale: 3, comment: true };
 
 /**
  * 読み出した問題を今の形にする（§15.9）。Step 10 より前の版・下書きにある採点情報（rubric）を取り除き、
