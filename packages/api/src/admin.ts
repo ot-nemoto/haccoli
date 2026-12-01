@@ -57,6 +57,7 @@ import { type Context, Hono } from "hono";
 import type { AppEnv } from "./auth.js";
 import type { AdminApiDeps } from "./deps.js";
 import { invalidRequest } from "./errors.js";
+import { limitOf } from "./query.js";
 
 /**
  * 管理者 API（docs/design.md §14.6）。/api/admin/* に requireRole("admin") 済みでマウントする。
@@ -330,12 +331,6 @@ export function adminRoutes(deps: AdminApiDeps) {
  */
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
 const MAX_CSV_ATTEMPTS = 1000;
-
-function limitOf(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  if (!/^\d{1,3}$/.test(raw)) throw invalidRequest();
-  return Number(raw);
-}
 
 function toAdminUser(u: UserProfile): AdminUser {
   return {

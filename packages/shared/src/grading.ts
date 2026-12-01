@@ -31,6 +31,35 @@ export interface GraderAssignmentSummary {
   assignmentStatus: AssignmentStatus;
 }
 
+/** GET /api/grader/attempts の要素（提出済み以降のすべての受験。docs/design.md §15.5） */
+export interface GraderAttemptListItem {
+  attemptId: string;
+  examTitle: string;
+  candidateName: string;
+  status: AttemptStatus;
+  submittedAt?: string;
+  /** 自分の割り当ての状態（割り当てられていなければ無い） */
+  assignmentStatus?: AssignmentStatus;
+}
+
+/** GET /api/grader/attempts のレスポンス */
+export interface GraderAttemptListResponse {
+  items: GraderAttemptListItem[];
+  /** 続きがあるときだけ */
+  cursor?: string;
+}
+
+/**
+ * ほかの採点者の評価（docs/design.md §15.4）。確定した評価だけを含め、
+ * 確定していない採点者は氏名と状態だけ
+ */
+export interface OtherEvaluation {
+  graderName: string;
+  status: AssignmentStatus;
+  /** 確定したときだけ */
+  grade?: Omit<GraderGrade, "version" | "updatedAt">;
+}
+
 export interface GraderGrade {
   items: Record<string, GradeItem>;
   /** Step 10 より前の採点（点数で付けたもの。段階評価は無い。§15.9） */
@@ -48,13 +77,16 @@ export interface GraderAttemptDetail {
   examTitle: string;
   candidateName: string;
   submittedAt?: string;
-  assignmentStatus: AssignmentStatus;
+  /** 自分の割り当ての状態（割り当てられていなければ無い。無ければ評価できず、見るだけ） */
+  assignmentStatus?: AssignmentStatus;
   intro: string;
   /** 評価の設定を含む */
   questions: Question[];
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
-  /** 自分の採点のみ（他の採点者の採点は返さない） */
+  /** 自分の評価（割り当てられていなければ空） */
   grade: GraderGrade;
+  /** ほかの採点者の評価（割り当ての順。§15.4） */
+  others: OtherEvaluation[];
 }
 
 /** PUT .../grade のレスポンス */

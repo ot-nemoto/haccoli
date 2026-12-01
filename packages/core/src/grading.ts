@@ -6,8 +6,10 @@ import {
   GRADABLE_STATUSES,
   type GradeItem,
   type GraderAssignmentSummary,
+  type GraderAttemptListItem,
   unevaluatedQuestions,
 } from "@haccoli/shared";
+import { listGradableAttemptPage } from "./admin-attempts.js";
 import {
   type AnswerRecord,
   type AssignmentRecord,
@@ -26,6 +28,7 @@ import { type AuditDeps, auditPut } from "./audit.js";
 import { NotFoundError, StateError, ValidationError, VersionConflictError } from "./errors.js";
 import type { DataDeps } from "./exams.js";
 import { GSI1, keys } from "./keys.js";
+import type { Page } from "./paging.js";
 import { findUserByEmail, type UserProfile } from "./users.js";
 
 const nowOf = (deps: DataDeps) => deps.now?.() ?? new Date();
@@ -209,17 +212,30 @@ export async function listAssignmentsForGrader(
   return summaries;
 }
 
+/** ほかの採点者の評価。確定した評価だけを含める（docs/design.md §15.4） */
+export interface OtherEvaluationView {
+  graderSub: string;
+  graderName: string;
+  status: AssignmentStatus;
+  /** 確定したときだけ */
+  grade?: GradeRecord;
+}
+
 export interface GraderView {
   attempt: AttemptRecord;
   exam: ExamDefinition;
   answers: AnswerRecord[];
-  assignment: AssignmentRecord;
+  /** 自分の割り当て（割り当てられていなければ無い。見るだけ） */
+  assignment?: AssignmentRecord;
   grade?: GradeRecord;
+  /** ほかの採点者（割り当ての順） */
+  others: OtherEvaluationView[];
 }
 
 /**
- * 採点者が受験を閲覧する。自分に割り当てられた、提出済み以降の受験のみ。
- * それ以外は存在を区別せず NotFound（IDOR 対策）。他の採点者の採点は含めない。
+ * 採点者が受験を閲覧する（docs/design.md §15.4）。提出済み以降の受験なら、割り当てが無くても見られる。
+ * それ以外の受験は存在を区別せず NotFound（IDOR 対策）。
+ * ほかの採点者の評価は、確定したものだけを含め、確定していない採点者は氏名と状態だけにする
  */
 export async function getGraderView(
   deps: DataDeps,
@@ -227,19 +243,104 @@ export async function getGraderView(
   graderSub: string,
 ): Promise<GraderView> {
   const bundle: AttemptBundle | undefined = await getAttemptBundle(deps, attemptId);
-  const assignment = bundle?.assignments.find((a) => a.graderSub === graderSub);
-  if (!bundle || !assignment || !GRADABLE_STATUSES.includes(bundle.attempt.status)) {
-    throw notFound();
-  }
+  if (!bundle || !GRADABLE_STATUSES.includes(bundle.attempt.status)) throw notFound();
+  const assignment = bundle.assignments.find((a) => a.graderSub === graderSub);
   const exam = await getAttemptExam(deps, bundle.attempt);
-  const grade = bundle.grades.find((g) => g.graderSub === graderSub);
+  const grade = assignment ? bundle.grades.find((g) => g.graderSub === graderSub) : undefined;
+  const others = bundle.assignments
+    .filter((a) => a.graderSub !== graderSub)
+    .map((a): OtherEvaluationView => {
+      const g = bundle.grades.find((x) => x.graderSub === a.graderSub);
+      // 確定は割り当て（DONE）と評価（finalizedAt）の両方で確かめる（下書きを見せない）
+      const finalized = a.status === "DONE" && g?.finalizedAt !== undefined;
+      return {
+        graderSub: a.graderSub,
+        graderName: a.graderName,
+        status: a.status,
+        ...(finalized && g ? { grade: g } : {}),
+      };
+    });
   return {
     attempt: bundle.attempt,
     exam,
     answers: bundle.answers,
-    assignment,
+    ...(assignment ? { assignment } : {}),
     ...(grade ? { grade } : {}),
+    others,
   };
+}
+
+/**
+ * 採点者の受験の一覧（docs/design.md §15.5）。提出済み以降のすべての受験に、自分の割り当ての状態を添える。
+ * 自分の割り当ては、担当一覧と同じく GSI1 を読んで突き合わせる
+ */
+export async function listAttemptsForGrader(
+  deps: DataDeps,
+  graderSub: string,
+  opts: { status?: AttemptRecord["status"]; limit?: number; cursor?: string },
+): Promise<Page<GraderAttemptListItem>> {
+  // 状態の指定が誤っていれば、何も読まずに断る
+  if (opts.status && !GRADABLE_STATUSES.includes(opts.status)) {
+    throw new ValidationError("採点者が見られない状態です");
+  }
+  const [page, mine] = await Promise.all([
+    listGradableAttemptPage(deps, opts),
+    assignmentStatusesOf(deps, graderSub),
+  ]);
+  return {
+    items: page.items.map((a) => {
+      const status = mine.get(a.attemptId);
+      // 候補者の email・sub は返さない（氏名のみ。§6.1）
+      return {
+        attemptId: a.attemptId,
+        examTitle: a.examTitle,
+        candidateName: a.candidateName,
+        status: a.status,
+        ...(a.submittedAt ? { submittedAt: a.submittedAt } : {}),
+        ...(status ? { assignmentStatus: status } : {}),
+      };
+    }),
+    ...(page.cursor ? { cursor: page.cursor } : {}),
+  };
+}
+
+/** 採点者の割り当て（受験 ID → 割り当ての状態） */
+async function assignmentStatusesOf(
+  deps: DataDeps,
+  graderSub: string,
+): Promise<Map<string, AssignmentStatus>> {
+  const result = new Map<string, AssignmentStatus>();
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const res = await deps.ddb.send(
+      new QueryCommand({
+        TableName: deps.tableName,
+        IndexName: GSI1,
+        KeyConditionExpression: "GSI1PK = :pk AND begins_with(GSI1SK, :sk)",
+        ExpressionAttributeValues: {
+          ":pk": keys.assignmentsByGrader(graderSub, "").GSI1PK,
+          ":sk": "ASSIGN#",
+        },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    for (const item of res.Items ?? []) {
+      // 索引は結果整合のため、別の採点者のアイテムが返っても使わない
+      if (item.graderSub === graderSub) {
+        result.set(String(item.attemptId), toAssignment(item).status);
+      }
+    }
+    startKey = res.LastEvaluatedKey;
+  } while (startKey);
+  return result;
+}
+
+/** 評価できるのは割り当てられた採点者だけ（割り当てが無ければ見るだけ。§15.3） */
+function assignmentOf(view: GraderView): AssignmentRecord {
+  if (!view.assignment) {
+    throw new StateError("INVALID", "割り当てられていない受験は評価できません");
+  }
+  return view.assignment;
 }
 
 /**
@@ -284,7 +385,7 @@ export async function saveGrade(
   },
 ): Promise<{ version: number; updatedAt: string }> {
   const view = await getGraderView(deps, input.attemptId, input.graderSub);
-  if (view.assignment.status === "DONE") throw finalized();
+  if (assignmentOf(view).status === "DONE") throw finalized();
   const items = validateGradeItems(view.exam, input.items);
   const now = nowOf(deps).toISOString();
   const version = input.version + 1;
@@ -360,7 +461,7 @@ export async function finalizeGrade(
   input: { attemptId: string; graderSub: string; version: number },
 ): Promise<{ finalizedAt: string; attemptStatus: AttemptRecord["status"] }> {
   const view = await getGraderView(deps, input.attemptId, input.graderSub);
-  if (view.assignment.status === "DONE") throw finalized();
+  if (assignmentOf(view).status === "DONE") throw finalized();
   if (!view.grade) throw new ValidationError("採点を保存してから確定してください");
   // 確かめるのは、確定する版の評価（画面で見ていた版と違えば、確定の条件でも失敗する）
   if (view.grade.version !== input.version) throw new VersionConflictError();
