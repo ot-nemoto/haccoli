@@ -4,7 +4,11 @@ import {
   type GradeItem,
   type GraderAttemptDetail,
   type OtherEvaluation,
+  type Question,
+  questionLabels,
+  questionsOf,
   type SaveGradeResponse,
+  sectionHeading,
   unevaluatedQuestions,
 } from "@haccoli/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -160,10 +164,13 @@ function GradingForm(props: {
   // ---- 確定 ----
   const [confirming, setConfirming] = useState(false);
   // 確定はすべての問題に評価があるときだけできる（docs/design.md §15.3。サーバーも確かめる）
-  const unevaluated = unevaluatedQuestions(detail.questions, draft.items).map(
-    (qid) => `問 ${detail.questions.findIndex((q) => q.qid === qid) + 1}`,
+  const questions = questionsOf(detail);
+  // 番号は「1-1」の形（docs/design.md §16.1）
+  const labels = questionLabels(detail);
+  const unevaluated = unevaluatedQuestions(questions, draft.items).map(
+    (qid) => labels.get(qid) ?? qid,
   );
-  const evaluatedCount = detail.questions.length - unevaluated.length;
+  const evaluatedCount = questions.length - unevaluated.length;
 
   const finalize = async () => {
     setFinalizing(true);
@@ -221,7 +228,7 @@ function GradingForm(props: {
           {assigned && (
             <>
               <span className="deadline">
-                評価 {evaluatedCount} / {detail.questions.length} 問
+                評価 {evaluatedCount} / {questions.length} 問
               </span>{" "}
               <span className="save-status">
                 {finalizedAt
@@ -269,67 +276,78 @@ function GradingForm(props: {
         <Markdown>{detail.intro}</Markdown>
       </details>
 
-      {detail.questions.map((q, i) => {
-        const item = draft.items[q.qid] ?? {};
-        const label = `問 ${i + 1}`;
-        return (
-          <section key={q.qid} className="grade-row">
-            <div className="grade-answer">
-              <h2>問 {i + 1}</h2>
-              <Markdown>{q.body}</Markdown>
-              <h3>回答</h3>
-              <AnswerView
-                question={q}
-                content={detail.answers[q.qid]?.content}
-                onDownload={async () => {
-                  const res = await api<DownloadUrlResponse>(
-                    `${path}/answers/${encodeURIComponent(q.qid)}/download-url`,
-                    { method: "POST" },
-                  );
-                  window.location.assign(res.url);
-                }}
-              />
-            </div>
-            <div className="grade-input">
-              {assigned && (
-                <>
-                  <fieldset className="levels" disabled={locked}>
-                    <legend>
-                      {label} の評価（{q.evaluation.scale} 段階。大きいほど良い）
-                    </legend>
-                    {levelsOf(q.evaluation).map((n) => (
-                      <label key={n} className="inline">
-                        <input
-                          type="radio"
-                          name={`level-${q.qid}`}
-                          value={n}
-                          checked={item.level === n}
-                          onChange={() => setItem(q.qid, { level: n })}
-                        />
-                        {n}
-                      </label>
-                    ))}
-                  </fieldset>
-                  {q.evaluation.comment ? (
-                    <label>
-                      {label} のコメント
-                      <textarea
-                        rows={4}
-                        value={item.comment ?? ""}
-                        readOnly={locked}
-                        onChange={(e) => setItem(q.qid, { comment: e.target.value })}
-                      />
-                    </label>
-                  ) : (
-                    <p className="muted">{evaluationLabel(q.evaluation)}</p>
+      {detail.sections.map((section, si) => (
+        <section
+          // biome-ignore lint/suspicious/noArrayIndexKey: セクションは並びで識別する（ID を持たない。並びは変わらない）
+          key={si}
+          className="exam-section"
+          aria-label={sectionHeading(si, section.title)}
+        >
+          <h2>{sectionHeading(si, section.title)}</h2>
+          {section.body && <Markdown>{section.body}</Markdown>}
+          {section.questions.map((q) => {
+            const item = draft.items[q.qid] ?? {};
+            const label = labels.get(q.qid) ?? q.qid;
+            return (
+              <section key={q.qid} className="grade-row" aria-label={label}>
+                <div className="grade-answer">
+                  <h3>{label}</h3>
+                  <Markdown>{q.body}</Markdown>
+                  <h4>回答</h4>
+                  <AnswerView
+                    question={q}
+                    content={detail.answers[q.qid]?.content}
+                    onDownload={async () => {
+                      const res = await api<DownloadUrlResponse>(
+                        `${path}/answers/${encodeURIComponent(q.qid)}/download-url`,
+                        { method: "POST" },
+                      );
+                      window.location.assign(res.url);
+                    }}
+                  />
+                </div>
+                <div className="grade-input">
+                  {assigned && (
+                    <>
+                      <fieldset className="levels" disabled={locked}>
+                        <legend>
+                          {label} の評価（{q.evaluation.scale} 段階。大きいほど良い）
+                        </legend>
+                        {levelsOf(q.evaluation).map((n) => (
+                          <label key={n} className="inline">
+                            <input
+                              type="radio"
+                              name={`level-${q.qid}`}
+                              value={n}
+                              checked={item.level === n}
+                              onChange={() => setItem(q.qid, { level: n })}
+                            />
+                            {n}
+                          </label>
+                        ))}
+                      </fieldset>
+                      {q.evaluation.comment ? (
+                        <label>
+                          {label} のコメント
+                          <textarea
+                            rows={4}
+                            value={item.comment ?? ""}
+                            readOnly={locked}
+                            onChange={(e) => setItem(q.qid, { comment: e.target.value })}
+                          />
+                        </label>
+                      ) : (
+                        <p className="muted">{evaluationLabel(q.evaluation)}</p>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-              <OthersForQuestion question={q} label={label} others={detail.others} />
-            </div>
-          </section>
-        );
-      })}
+                  <OthersForQuestion question={q} label={label} others={detail.others} />
+                </div>
+              </section>
+            );
+          })}
+        </section>
+      ))}
 
       {assigned && (
         <section className="question">
@@ -408,14 +426,14 @@ function GradingForm(props: {
 
 /** ほかの採点者の、この問題の評価（確定したものだけ。確定していない採点者は状態だけ。§15.4） */
 function OthersForQuestion(props: {
-  question: GraderAttemptDetail["questions"][number];
+  question: Question;
   label: string;
   others: OtherEvaluation[];
 }) {
   const { question: q, others } = props;
   return (
     <section aria-label={`${props.label} のほかの採点者の評価`} className="others">
-      <h3>ほかの採点者の評価</h3>
+      <h4>ほかの採点者の評価</h4>
       {others.length === 0 ? (
         <p className="muted">ほかの採点者はいません。</p>
       ) : (

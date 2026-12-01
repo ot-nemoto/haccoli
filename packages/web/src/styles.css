@@ -592,3 +592,21 @@ dl.attempt-meta dd {
   padding-left: 1.25rem;
   color: #cf222e;
 }
+
+/* セクション（docs/design.md §16）と問題の番号（「1-1」） */
+.exam-section {
+  margin: 2rem 0;
+}
+.exam-section > h2,
+.exam-section > h3 {
+  border-bottom: 1px solid #d0d7de;
+  padding-bottom: 0.25rem;
+}
+.question-number {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  color: #59636e;
+}
+.section-editor {
+  border-left: 4px solid #54aeff;
+}

@@ -50,9 +50,14 @@ const exam = parseExamDefinition({
   examId: "ex",
   title: "課題",
   intro: "",
-  questions: [
-    { qid: "q1", type: "text", body: "b" },
-    { qid: "q3", type: "file", body: "b", file: { maxSizeMB: 5 } },
+  sections: [
+    {
+      title: "セクション",
+      questions: [
+        { qid: "q1", type: "text", body: "b" },
+        { qid: "q3", type: "file", body: "b", file: { maxSizeMB: 5 } },
+      ],
+    },
   ],
 });
 const attempt: AttemptRecord = {

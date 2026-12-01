@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { DEFAULT_EVALUATION, EVALUATION_SCALES } from "./exam.js";
+import { DEFAULT_EVALUATION, EVALUATION_SCALES, MAX_QUESTIONS, MAX_SECTIONS } from "./exam.js";
 import { ROLES } from "./roles.js";
 
 /**
@@ -77,16 +77,40 @@ export const questionSchema = z.discriminatedUnion("type", [
   fileQuestionSchema,
 ]);
 
+/** セクションの問題の数（全体） */
+const questionCount = (sections: readonly { questions: readonly unknown[] }[]) =>
+  sections.reduce((n, s) => n + s.questions.length, 0);
+
+/** セクション（docs/design.md §16.2）。見出しと任意の説明文、1 問以上の問題 */
+export const sectionSchema = z
+  .object({
+    /** 見出し（「1. 見出し」と示す） */
+    title: z.string().min(1).max(200),
+    /** 説明文（Markdown） */
+    body: z.string().max(100_000).optional(),
+    questions: z.array(questionSchema).min(1),
+  })
+  .strict();
+
 export const examDefinitionSchema = z
   .object({
     examId: id,
     title: z.string().min(1).max(200),
     /** 冒頭説明（Markdown） */
     intro: z.string(),
-    questions: z
-      .array(questionSchema)
+    /** 問題はすべてどれかのセクションに入れる（§16.1） */
+    sections: z
+      .array(sectionSchema)
       .min(1)
-      .refine((qs) => new Set(qs.map((q) => q.qid)).size === qs.length, "qid が重複しています"),
+      .max(MAX_SECTIONS)
+      .refine(
+        (ss) => questionCount(ss) <= MAX_QUESTIONS,
+        `問題は全体で ${MAX_QUESTIONS} 問までです`,
+      )
+      .refine((ss) => {
+        const qids = ss.flatMap((s) => s.questions.map((q) => q.qid));
+        return new Set(qids).size === qids.length;
+      }, "qid が重複しています"),
   })
   .strict();
 
@@ -122,16 +146,31 @@ export const draftQuestionSchema = z
   })
   .strict();
 
+export const draftSectionSchema = z
+  .object({
+    title: z.string().max(200),
+    body: draftText.optional(),
+    questions: z.array(draftQuestionSchema).max(MAX_QUESTIONS),
+  })
+  .strict();
+
 export const examDraftSchema = z
   .object({
     examId: id,
     title: z.string().max(200),
     intro: draftText,
-    questions: z.array(draftQuestionSchema).max(100),
+    sections: z
+      .array(draftSectionSchema)
+      .max(MAX_SECTIONS)
+      .refine(
+        (ss) => questionCount(ss) <= MAX_QUESTIONS,
+        `問題は全体で ${MAX_QUESTIONS} 問までです`,
+      ),
   })
   .strict();
 
 export type DraftQuestion = z.infer<typeof draftQuestionSchema>;
+export type DraftSection = z.infer<typeof draftSectionSchema>;
 export type ExamDraftDefinition = z.infer<typeof examDraftSchema>;
 
 /** PUT /api/admin/exams/{examId}/draft */
@@ -161,6 +200,7 @@ export type TextQuestion = z.infer<typeof textQuestionSchema>;
 export type ChoiceQuestion = z.infer<typeof choiceQuestionSchema>;
 export type FileQuestion = z.infer<typeof fileQuestionSchema>;
 export type Question = z.infer<typeof questionSchema>;
+export type Section = z.infer<typeof sectionSchema>;
 export type ExamDefinition = z.infer<typeof examDefinitionSchema>;
 
 /** 回答内容（§5.1） */

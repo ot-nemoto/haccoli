@@ -2,85 +2,96 @@
   "examId": "sample-2026",
   "title": "サンプル課題（動作確認用）",
   "intro": "intro.md",
-  "questions": [
+  "sections": [
     {
-      "qid": "q1",
-      "type": "text",
-      "body": "questions/q1.md",
-      "maxLength": 4000,
-      "evaluation": {
-        "scale": 5,
-        "comment": true
-      }
-    },
-    {
-      "qid": "q2",
-      "type": "choice",
-      "body": "questions/q2.md",
-      "multiple": false,
-      "options": [
+      "title": "基本問題",
+      "body": "sections/basic.md",
+      "questions": [
         {
-          "id": "a",
-          "label": "GET"
+          "qid": "q1",
+          "type": "text",
+          "body": "questions/q1.md",
+          "maxLength": 4000,
+          "evaluation": {
+            "scale": 5,
+            "comment": true
+          }
         },
         {
-          "id": "b",
-          "label": "POST"
+          "qid": "q2",
+          "type": "choice",
+          "body": "questions/q2.md",
+          "multiple": false,
+          "options": [
+            {
+              "id": "a",
+              "label": "GET"
+            },
+            {
+              "id": "b",
+              "label": "POST"
+            },
+            {
+              "id": "c",
+              "label": "PUT"
+            },
+            {
+              "id": "d",
+              "label": "PATCH"
+            }
+          ],
+          "evaluation": {
+            "scale": 3,
+            "comment": false
+          }
         },
         {
-          "id": "c",
-          "label": "PUT"
-        },
-        {
-          "id": "d",
-          "label": "PATCH"
+          "qid": "q3",
+          "type": "choice",
+          "body": "questions/q3.md",
+          "multiple": true,
+          "options": [
+            {
+              "id": "a",
+              "label": "パスワードを平文でログに出力する"
+            },
+            {
+              "id": "b",
+              "label": "SQL をプレースホルダで組み立てる"
+            },
+            {
+              "id": "c",
+              "label": "出力時に HTML エスケープする"
+            },
+            {
+              "id": "d",
+              "label": "認可チェックを画面側だけで行う"
+            }
+          ],
+          "evaluation": {
+            "scale": 3,
+            "comment": false
+          }
         }
-      ],
-      "evaluation": {
-        "scale": 3,
-        "comment": false
-      }
+      ]
     },
     {
-      "qid": "q3",
-      "type": "choice",
-      "body": "questions/q3.md",
-      "multiple": true,
-      "options": [
+      "title": "実装",
+      "questions": [
         {
-          "id": "a",
-          "label": "パスワードを平文でログに出力する"
-        },
-        {
-          "id": "b",
-          "label": "SQL をプレースホルダで組み立てる"
-        },
-        {
-          "id": "c",
-          "label": "出力時に HTML エスケープする"
-        },
-        {
-          "id": "d",
-          "label": "認可チェックを画面側だけで行う"
+          "qid": "q4",
+          "type": "file",
+          "body": "questions/q4.md",
+          "file": {
+            "maxSizeMB": 20,
+            "extensions": [".zip"]
+          },
+          "evaluation": {
+            "scale": 5,
+            "comment": true
+          }
         }
-      ],
-      "evaluation": {
-        "scale": 3,
-        "comment": false
-      }
-    },
-    {
-      "qid": "q4",
-      "type": "file",
-      "body": "questions/q4.md",
-      "file": {
-        "maxSizeMB": 20,
-        "extensions": [".zip"]
-      },
-      "evaluation": {
-        "scale": 5,
-        "comment": true
-      }
+      ]
     }
   ]
 }

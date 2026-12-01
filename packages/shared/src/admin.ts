@@ -1,6 +1,6 @@
 import type { AnswerContent, AttemptStatus } from "./attempt.js";
 import type { AuditRecord } from "./audit.js";
-import type { ExamDefinition, Question } from "./exam.js";
+import type { ExamDefinition, Section } from "./exam.js";
 import type { AssignmentStatus, GradeItem } from "./grading.js";
 import type { Role } from "./roles.js";
 import type { ExamDraftDefinition } from "./schemas.js";
@@ -187,8 +187,8 @@ export interface AdminAttemptDetail {
   /** 候補者のメールアドレス（個人データを削除した後は無い） */
   candidateEmail?: string;
   intro: string;
-  /** 評価の設定を含む */
-  questions: Question[];
+  /** セクション（見出し・説明文・問題。§16）。問題は評価の設定を含む */
+  sections: Section[];
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
   assignments: AdminAssignment[];
   /** すべての採点者の採点（下書きを含む） */

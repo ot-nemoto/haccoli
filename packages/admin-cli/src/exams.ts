@@ -9,7 +9,7 @@ import {
   loadExamDir,
   publishExam,
 } from "@haccoli/core";
-import { ATTEMPT_STATUSES, type AttemptStatus } from "@haccoli/shared";
+import { ATTEMPT_STATUSES, type AttemptStatus, questionsOf } from "@haccoli/shared";
 import type { Command } from "commander";
 import { confirmIfProd } from "./confirm.js";
 import { createContext } from "./context.js";
@@ -32,7 +32,9 @@ export function addExamCommands(program: Command, globals: Globals) {
     .option("--dry-run", "検証のみ行い、投入しない", false)
     .action(async (opts: { dir: string; dryRun: boolean }) => {
       const def = await loadExamDir(fromInvocationDir(opts.dir));
-      console.log(`検証 OK: ${def.examId}「${def.title}」 問題 ${def.questions.length} 問`);
+      console.log(
+        `検証 OK: ${def.examId}「${def.title}」 セクション ${def.sections.length} 個・問題 ${questionsOf(def).length} 問`,
+      );
       if (opts.dryRun) return;
       const ctx = await createContext(globals().env);
       await confirmIfProd(ctx, `課題 ${def.examId} を投入します。`, globals().yes);

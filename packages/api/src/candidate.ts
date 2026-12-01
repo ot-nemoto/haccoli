@@ -15,7 +15,7 @@ import {
   type SaveAnswerResponse,
   type SavedAnswer,
   type SubmitResponse,
-  toCandidateQuestion,
+  toCandidateSection,
   type UploadUrlResponse,
 } from "@haccoli/shared";
 import { saveAnswerRequestSchema, uploadUrlRequestSchema } from "@haccoli/shared/schemas";
@@ -49,7 +49,7 @@ export function candidateRoutes(deps: ApiDeps) {
     return c.json<CandidateAttemptDetail>({
       ...toSummary(attempt, now()),
       intro: exam.intro,
-      questions: started ? exam.questions.map(toCandidateQuestion) : [],
+      sections: started ? exam.sections.map(toCandidateSection) : [],
       answers: started
         ? Object.fromEntries(
             answers.map((a) => [

@@ -601,7 +601,7 @@ describe("GET /api/admin/exams", () => {
     ]);
     // 下書きの本文は読まない
     expect(ddbMock.commandCalls(ScanCommand)[0]?.args[0].input.ProjectionExpression).not.toMatch(
-      /questions|intro/,
+      /sections|questions|intro/,
     );
   });
 });
@@ -611,7 +611,7 @@ describe("課題の下書き・公開", () => {
     examId: "new-exam",
     title: "新しい課題",
     intro: "",
-    questions: [{ qid: "q1", type: "text", body: "" }],
+    sections: [{ title: "見出し", questions: [{ qid: "q1", type: "text", body: "" }] }],
   };
 
   /** 利用者（認可に使う）はそのまま返し、課題のアイテムは meta だけ返す */
@@ -640,7 +640,7 @@ describe("課題の下書き・公開", () => {
       title: "新しい課題",
       updatedBy: { sub: "sub-a", name: "氏名-sub-a" },
     });
-    expect(body.problems).toEqual([expect.stringMatching(/^問 1の本文/)]);
+    expect(body.problems).toEqual([expect.stringMatching(/^1-1の本文/)]);
     const items = ddbMock.commandCalls(TransactWriteCommand)[0]?.args[0].input.TransactItems;
     expect(
       items?.map((t) => (t.Put?.TableName === "audit" ? t.Put.Item?.action : t.Put?.Item?.SK)),
@@ -670,7 +670,10 @@ describe("課題の下書き・公開", () => {
   });
 
   it("下書きを公開する。検証を通らなければ 400、元にした版が古ければ 409", async () => {
-    const valid = { ...draft, questions: [{ qid: "q1", type: "text", body: "問題文" }] };
+    const valid = {
+      ...draft,
+      sections: [{ title: "見出し", questions: [{ qid: "q1", type: "text", body: "問題文" }] }],
+    };
     const items: Record<string, Record<string, unknown>> = {
       META: { examId: "new-exam", title: "新しい課題", updatedAt: "u" },
       DRAFT: {
@@ -734,7 +737,7 @@ describe("課題の下書き・公開", () => {
     expect(body.draft).toBeUndefined();
     expect(body).toMatchObject({
       exam: { examId: "ex-detail", latestVersion: 1 },
-      latest: { questions: [{ qid: "q1" }] },
+      latest: { sections: [{ title: "問題", questions: [{ qid: "q1" }] }] },
       versions: [{ version: 1, title: "旧い題名", publishedAt: "p1" }],
     });
     ddbMock.on(QueryCommand, { TableName: "table", KeyConditionExpression: "PK = :pk" }).resolves({
@@ -893,10 +896,12 @@ describe("GET /api/admin/attempts/:attemptId", () => {
       candidateEmail: "sub-c@example.com",
       intro: "説明",
       // Step 10 より前の版の採点情報（rubric）は除き、評価の設定は省略時の設定にする
-      questions: [{ qid: "q1", evaluation: { scale: 5, comment: true } }],
+      sections: [
+        { title: "問題", questions: [{ qid: "q1", evaluation: { scale: 5, comment: true } }] },
+      ],
       answers: { q1: { updatedAt: "u1" } },
     });
-    expect(JSON.stringify(body.questions)).not.toContain("rubric");
+    expect(JSON.stringify(body.sections)).not.toContain("rubric");
     expect((body.assignments as unknown[]).length).toBe(2);
     expect(body.grades).toEqual([
       {

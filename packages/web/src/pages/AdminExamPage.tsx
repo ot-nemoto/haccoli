@@ -4,10 +4,12 @@ import {
   type AdminSaveDraftRequest,
   type AdminSaveDraftResponse,
   type DraftQuestion,
+  type DraftSection,
   EVALUATION_SCALES,
   type Evaluation,
   type EvaluationScale,
   type ExamDraftDefinition,
+  sectionHeading,
 } from "@haccoli/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -18,21 +20,34 @@ import { Markdown } from "../components/Markdown.js";
 import { emptyContent, QuestionField } from "../components/QuestionField.js";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges.js";
 import {
+  addQuestion,
+  addSection,
+  allQids,
+  canMoveQuestion,
+  canRemoveSection,
   draftInputErrors,
   draftState,
+  emptyDraft,
   evaluationOf,
   MAX_OPTIONS,
   MAX_QUESTIONS,
+  MAX_SECTIONS,
   move,
-  newQuestion,
+  moveQuestion,
+  moveSection,
   nextOptionId,
   previewQuestion,
   QUESTION_TYPE_LABELS,
   type QuestionType,
+  questionCount,
   removeOption,
+  removeQuestion,
+  removeSection,
   renameOption,
   setMultiple,
   toDraft,
+  updateQuestion,
+  updateSection,
   withType,
 } from "../lib/examDraft.js";
 import { formatJst } from "../lib/format.js";
@@ -125,7 +140,7 @@ function Editor(props: {
       ? detail.draft.definition
       : detail.latest
         ? toDraft(detail.latest)
-        : { examId: detail.exam.examId, title: detail.exam.title, intro: "", questions: [] },
+        : emptyDraft(detail.exam.examId, detail.exam.title),
   );
   const [version, setVersion] = useState(detail.draft?.version ?? 0);
   const [problems, setProblems] = useState(detail.draft?.problems ?? []);
@@ -149,8 +164,6 @@ function Editor(props: {
     // 直したら、保存できない値の表示を更新する（表示中のときだけ）
     if (inputErrors.length > 0) setInputErrors(draftInputErrors(next));
   };
-  const updateQuestion = (i: number, q: DraftQuestion) =>
-    update({ ...def, questions: def.questions.map((x, j) => (j === i ? q : x)) });
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.code === "VERSION_CONFLICT") setConflict(true);
@@ -380,11 +393,7 @@ function Editor(props: {
         </section>
       )}
 
-      {mode === "edit" ? (
-        <DefinitionForm def={def} onChange={update} onQuestion={updateQuestion} />
-      ) : (
-        <Preview def={def} />
-      )}
+      {mode === "edit" ? <DefinitionForm def={def} onChange={update} /> : <Preview def={def} />}
 
       <section aria-label="版の履歴">
         <h2>版の履歴</h2>
@@ -418,11 +427,15 @@ function Editor(props: {
 function DefinitionForm(props: {
   def: ExamDraftDefinition;
   onChange: (def: ExamDraftDefinition) => void;
-  onQuestion: (i: number, q: DraftQuestion) => void;
 }) {
   const { def } = props;
-  const [addType, setAddType] = useState<QuestionType>("text");
-  const qids = def.questions.map((q) => q.qid);
+  const qids = allQids(def);
+  // セクションは ID を持たないため、画面だけの ID で部品を結び付ける（並べ替え・削除で、
+  // 追加欄の回答形式などの部品の状態が別のセクションに移らないように）
+  const seq = useRef(0);
+  const newKey = () => `section-${++seq.current}`;
+  const [keys, setKeys] = useState<string[]>(() => def.sections.map(() => newKey()));
+  const keyOf = (si: number) => keys[si] ?? `section-fallback-${si}`;
   return (
     <form aria-label="課題の編集" onSubmit={(e) => e.preventDefault()}>
       <section className="panel wide-panel">
@@ -444,22 +457,135 @@ function DefinitionForm(props: {
         </label>
       </section>
 
-      {def.questions.map((q, i) => (
-        <QuestionEditor
-          // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。ID を key にすると、ID の入力中に作り直されて入力欄から外れる
-          key={i}
-          index={i}
-          count={def.questions.length}
-          question={q}
-          otherQids={qids.filter((_, j) => j !== i)}
-          onChange={(next) => props.onQuestion(i, next)}
-          onMove={(delta) => props.onChange({ ...def, questions: move(def.questions, i, delta) })}
-          onRemove={() =>
-            props.onChange({ ...def, questions: def.questions.filter((_, j) => j !== i) })
-          }
+      {def.sections.map((section, si) => (
+        <SectionEditor
+          key={keyOf(si)}
+          def={def}
+          index={si}
+          section={section}
+          qids={qids}
+          onChange={props.onChange}
+          onMoveSection={(delta) => {
+            props.onChange(moveSection(def, si, delta));
+            setKeys(move(keys, si, delta));
+          }}
+          onRemoveSection={() => {
+            if (!canRemoveSection(def, si)) return;
+            props.onChange(removeSection(def, si));
+            setKeys(keys.filter((_, i) => i !== si));
+          }}
         />
       ))}
 
+      <div className="toolbar">
+        <button
+          type="button"
+          className="secondary"
+          disabled={def.sections.length >= MAX_SECTIONS}
+          onClick={() => {
+            props.onChange(addSection(def));
+            setKeys([...keys, newKey()]);
+          }}
+        >
+          セクションを追加
+        </button>
+        {def.sections.length >= MAX_SECTIONS && (
+          <span className="muted">セクションは {MAX_SECTIONS} 個までです。</span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** セクション（見出し・説明文・問題）の編集（docs/design.md §16.3） */
+function SectionEditor(props: {
+  def: ExamDraftDefinition;
+  index: number;
+  section: DraftSection;
+  qids: string[];
+  onChange: (def: ExamDraftDefinition) => void;
+  onMoveSection: (delta: -1 | 1) => void;
+  onRemoveSection: () => void;
+}) {
+  const { def, index: si, section } = props;
+  const [addType, setAddType] = useState<QuestionType>("text");
+  const name = `セクション ${si + 1}`;
+  const full = questionCount(def) >= MAX_QUESTIONS;
+  // 問題 ID の重なりは、課題全体（セクションをまたぐ）で確かめる
+  let offset = 0;
+  for (let i = 0; i < si; i++) offset += def.sections[i]?.questions.length ?? 0;
+  return (
+    <section className="panel wide-panel section-editor" aria-label={name}>
+      <div className="question-editor-header">
+        <h2>
+          {name}
+          {section.title && <span className="muted">（{sectionHeading(si, section.title)}）</span>}
+        </h2>
+        <div className="row-actions">
+          <button
+            type="button"
+            className="link"
+            disabled={si === 0}
+            onClick={() => props.onMoveSection(-1)}
+          >
+            上へ
+          </button>
+          <button
+            type="button"
+            className="link"
+            disabled={si === def.sections.length - 1}
+            onClick={() => props.onMoveSection(1)}
+          >
+            下へ
+          </button>
+          <button
+            type="button"
+            className="link danger-link"
+            disabled={!canRemoveSection(def, si)}
+            title={
+              canRemoveSection(def, si)
+                ? undefined
+                : "中に問題があるセクションと、最後の 1 つは削除できません"
+            }
+            onClick={props.onRemoveSection}
+          >
+            削除
+          </button>
+        </div>
+      </div>
+      <label>
+        見出し
+        <input
+          value={section.title}
+          maxLength={200}
+          onChange={(e) => props.onChange(updateSection(def, si, { title: e.target.value }))}
+        />
+      </label>
+      <label>
+        説明文（Markdown。任意）
+        <textarea
+          rows={3}
+          value={section.body ?? ""}
+          onChange={(e) => props.onChange(updateSection(def, si, { body: e.target.value }))}
+        />
+      </label>
+      {section.questions.length === 0 && (
+        <p className="muted">このセクションには問題がありません。問題を追加してください。</p>
+      )}
+      {section.questions.map((q, qi) => (
+        <QuestionEditor
+          // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。ID を key にすると、ID の入力中に作り直されて入力欄から外れる
+          key={qi}
+          label={`${si + 1}-${qi + 1}`}
+          canMoveUp={canMoveQuestion(def, si, qi, -1)}
+          canMoveDown={canMoveQuestion(def, si, qi, 1)}
+          question={q}
+          otherQids={props.qids.filter((_, j) => j !== offset + qi)}
+          onChange={(next) => props.onChange(updateQuestion(def, si, qi, next))}
+          onMove={(delta) => props.onChange(moveQuestion(def, si, qi, delta))}
+          onRemove={() => props.onChange(removeQuestion(def, si, qi))}
+        />
+      ))}
       <div className="toolbar">
         <label className="inline">
           回答形式
@@ -474,48 +600,45 @@ function DefinitionForm(props: {
         <button
           type="button"
           className="secondary"
-          disabled={def.questions.length >= MAX_QUESTIONS}
-          onClick={() =>
-            props.onChange({ ...def, questions: [...def.questions, newQuestion(addType, qids)] })
-          }
+          disabled={full}
+          onClick={() => props.onChange(addQuestion(def, si, addType))}
         >
           問題を追加
         </button>
-        {def.questions.length >= MAX_QUESTIONS && (
-          <span className="muted">問題は {MAX_QUESTIONS} 問までです。</span>
-        )}
+        {full && <span className="muted">問題は全体で {MAX_QUESTIONS} 問までです。</span>}
       </div>
-    </form>
+    </section>
   );
 }
 
 function QuestionEditor(props: {
-  index: number;
-  count: number;
+  /** 番号（「1-1」の形） */
+  label: string;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   question: DraftQuestion;
   otherQids: string[];
   onChange: (q: DraftQuestion) => void;
-  onMove: (delta: number) => void;
+  onMove: (delta: -1 | 1) => void;
   onRemove: () => void;
 }) {
-  const { question: q, index: i } = props;
+  const { question: q, label } = props;
   const set = (patch: Partial<DraftQuestion>) => props.onChange({ ...q, ...patch });
   const evaluation = evaluationOf(q);
   const setEvaluation = (patch: Partial<Evaluation>) =>
     set({ evaluation: { ...evaluation, ...patch } });
-  const label = `問 ${i + 1}`;
   const options = q.options ?? [];
   const num = (v: string) => (v === "" ? undefined : Number(v));
 
   return (
     <section className="panel wide-panel question-editor" aria-label={label}>
       <div className="question-editor-header">
-        <h2>{label}</h2>
+        <h3>{label}</h3>
         <div className="row-actions">
           <button
             type="button"
             className="link"
-            disabled={i === 0}
+            disabled={!props.canMoveUp}
             onClick={() => props.onMove(-1)}
           >
             上へ
@@ -523,7 +646,7 @@ function QuestionEditor(props: {
           <button
             type="button"
             className="link"
-            disabled={i === props.count - 1}
+            disabled={!props.canMoveDown}
             onClick={() => props.onMove(1)}
           >
             下へ
@@ -698,33 +821,43 @@ function Preview(props: { def: ExamDraftDefinition }) {
       </p>
       <h2>{def.title}</h2>
       <Markdown>{def.intro}</Markdown>
-      {def.questions.map((q, i) => {
-        const cq = previewQuestion(q);
-        return (
-          <div
-            // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。ID を key にすると、ID の入力中に作り直されて入力欄から外れる
-            key={i}
-            className="grade-row"
-          >
-            <div className="grade-answer">
-              <h3>問 {i + 1}</h3>
-              <QuestionField
-                index={i}
-                question={cq}
-                field={{ content: emptyContent(cq), version: 0, dirty: false, saving: false }}
-                readOnly
-                onChange={() => undefined}
-                onUpload={() => undefined}
-                onReload={() => undefined}
-              />
-            </div>
-            <div className="grade-input">
-              <h4>評価の設定</h4>
-              <p>{evaluationLabel(evaluationOf(q))}</p>
-            </div>
-          </div>
-        );
-      })}
+      {def.sections.map((section, si) => (
+        <section
+          // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。セクションは ID を持たない
+          key={si}
+          className="exam-section"
+          aria-label={sectionHeading(si, section.title)}
+        >
+          <h2>{sectionHeading(si, section.title)}</h2>
+          {section.body && <Markdown>{section.body}</Markdown>}
+          {section.questions.map((q, qi) => {
+            const cq = previewQuestion(q);
+            return (
+              <div
+                // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。ID を key にすると、ID の入力中に作り直されて入力欄から外れる
+                key={qi}
+                className="grade-row"
+              >
+                <div className="grade-answer">
+                  <QuestionField
+                    label={`${si + 1}-${qi + 1}`}
+                    question={cq}
+                    field={{ content: emptyContent(cq), version: 0, dirty: false, saving: false }}
+                    readOnly
+                    onChange={() => undefined}
+                    onUpload={() => undefined}
+                    onReload={() => undefined}
+                  />
+                </div>
+                <div className="grade-input">
+                  <h4>評価の設定</h4>
+                  <p>{evaluationLabel(evaluationOf(q))}</p>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ))}
     </section>
   );
 }

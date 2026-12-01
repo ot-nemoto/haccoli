@@ -3,8 +3,11 @@ import {
   type CandidateAttemptDetail,
   type CandidateAttemptSummary,
   isAnswered,
+  questionLabels,
+  questionsOf,
   type SaveAnswerResponse,
   type SubmitResponse,
+  sectionHeading,
   type UploadUrlResponse,
 } from "@haccoli/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -104,7 +107,7 @@ export function AttemptPage() {
           )}
           {status === "CANCELED" && <p className="muted">この受験は取り消されました。</p>}
 
-          {detail.questions.length > 0 && (
+          {detail.sections.length > 0 && (
             <AnswerForm
               key={loadCount}
               attemptId={attemptId}
@@ -228,7 +231,7 @@ function AnswerForm(props: {
 
   /** ファイル提出: 署名付き POST を受け取り S3 へ直接送ってから、回答として登録する */
   const uploadFile = async (qid: string, file: File) => {
-    const q = detail.questions.find((x) => x.qid === qid);
+    const q = questionsOf(detail).find((x) => x.qid === qid);
     const cur = fieldsRef.current[qid];
     if (q?.type !== "file" || !cur || readOnly) return;
     if (!/\.zip$/i.test(file.name)) {
@@ -331,15 +334,17 @@ function AnswerForm(props: {
   }, []);
 
   // ---- 提出 ----
+  const labels = useMemo(() => questionLabels(detail), [detail]);
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
   const unanswered = useMemo(
     () =>
-      detail.questions
-        .map((q, i) => ({ qid: q.qid, label: `問 ${i + 1}` }))
+      // 番号は「1-1」の形（docs/design.md §16.1）
+      questionsOf(detail)
+        .map((q) => ({ qid: q.qid, label: labels.get(q.qid) ?? q.qid }))
         .filter((q) => !isAnswered(fields[q.qid]?.content)),
-    [detail.questions, fields],
+    [detail, labels, fields],
   );
 
   const submit = async () => {
@@ -357,7 +362,7 @@ function AnswerForm(props: {
         return;
       }
       await api<SubmitResponse>(`${path}/submit`, { method: "POST" });
-      for (const q of detail.questions) clearDraft(attemptId, q.qid);
+      for (const q of questionsOf(detail)) clearDraft(attemptId, q.qid);
       navigate(`/exam/${attemptId}/done`, { replace: true });
     } catch (e) {
       if (e instanceof ApiError && e.code === "INVALID_STATE") {
@@ -373,31 +378,42 @@ function AnswerForm(props: {
 
   return (
     <div className="answer-form">
-      {detail.questions.map((q, i) => {
-        const field = fields[q.qid];
-        if (!field) return null;
-        return (
-          <QuestionField
-            key={q.qid}
-            index={i}
-            question={q}
-            field={field}
-            // 提出の処理中は入力させない（保存の完了待ちが終わらなくなるのを防ぐ）
-            readOnly={readOnly || submitting}
-            onChange={(content) => onChange(q.qid, content)}
-            onUpload={(file) => {
-              const p = uploadFile(q.qid, file);
-              uploads.current.set(q.qid, p);
-              void p
-                .catch(() => undefined)
-                .finally(() => {
-                  if (uploads.current.get(q.qid) === p) uploads.current.delete(q.qid);
-                });
-            }}
-            onReload={() => void props.onReload()}
-          />
-        );
-      })}
+      {detail.sections.map((section, si) => (
+        <section
+          // biome-ignore lint/suspicious/noArrayIndexKey: セクションは並びで識別する（ID を持たない。並びは変わらない）
+          key={si}
+          className="exam-section"
+          aria-label={sectionHeading(si, section.title)}
+        >
+          <h2>{sectionHeading(si, section.title)}</h2>
+          {section.body && <Markdown>{section.body}</Markdown>}
+          {section.questions.map((q) => {
+            const field = fields[q.qid];
+            if (!field) return null;
+            return (
+              <QuestionField
+                key={q.qid}
+                label={labels.get(q.qid) ?? q.qid}
+                question={q}
+                field={field}
+                // 提出の処理中は入力させない（保存の完了待ちが終わらなくなるのを防ぐ）
+                readOnly={readOnly || submitting}
+                onChange={(content) => onChange(q.qid, content)}
+                onUpload={(file) => {
+                  const p = uploadFile(q.qid, file);
+                  uploads.current.set(q.qid, p);
+                  void p
+                    .catch(() => undefined)
+                    .finally(() => {
+                      if (uploads.current.get(q.qid) === p) uploads.current.delete(q.qid);
+                    });
+                }}
+                onReload={() => void props.onReload()}
+              />
+            );
+          })}
+        </section>
+      ))}
 
       {!readOnly && (
         <div className="actions">
@@ -453,7 +469,7 @@ function initialFields(
   readOnly: boolean,
 ): Record<string, FieldState> {
   return Object.fromEntries(
-    detail.questions.map((q) => {
+    questionsOf(detail).map((q) => {
       const saved = detail.answers[q.qid];
       const version = saved?.version ?? 0;
       const base: FieldState = {

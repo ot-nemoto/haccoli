@@ -31,7 +31,7 @@ test.describe
       await startAttempt(ctx.deps, f.attemptId, f.candidate.user.sub);
       await submitAttempt(ctx.deps, f.attemptId, f.candidate.user.sub);
       await assignGrader(f);
-      // サンプルの課題（exams/sample-2026）：問 1・4 は 5 段階・コメントあり、問 2・3 は 3 段階
+      // サンプルの課題（exams/sample-2026）：1-1・2-1 は 5 段階・コメントあり、1-2・1-3 は 3 段階
       const saved = await saveGrade(ctx.deps, {
         attemptId: f.attemptId,
         graderSub: f.grader.user.sub,
@@ -86,11 +86,11 @@ test.describe
       await expect(page.getByRole("button", { name: "下書き保存" })).toHaveCount(0);
 
       // e2e-grader の確定した評価が、問題ごとと総評に並ぶ
-      const q1 = page.getByRole("region", { name: "問 1 のほかの採点者の評価" });
+      const q1 = page.getByRole("region", { name: "1-1 のほかの採点者の評価" });
       await expect(q1).toContainText(f.grader.user.name);
       await expect(q1).toContainText("4 / 5");
       await expect(q1).toContainText("共有のテストのコメントです。");
-      await expect(page.getByRole("region", { name: "問 2 のほかの採点者の評価" })).toContainText(
+      await expect(page.getByRole("region", { name: "1-2 のほかの採点者の評価" })).toContainText(
         "2 / 3",
       );
       await expect(page.getByRole("table", { name: "ほかの採点者の総評" })).toContainText(

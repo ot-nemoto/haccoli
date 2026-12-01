@@ -3,6 +3,7 @@ import {
   type ExamDefinition,
   type ExamDraftDefinition,
   normalizeDefinition,
+  questionsOf,
 } from "@haccoli/shared";
 import { examDefinitionSchema, examDraftSchema } from "@haccoli/shared/schemas";
 import * as z from "zod";
@@ -81,6 +82,7 @@ const FIELD_LABELS: Record<string, string> = {
   examId: "課題 ID",
   title: "題名",
   intro: "冒頭説明",
+  sections: "セクション",
   questions: "問題",
   qid: "問題 ID",
   type: "回答形式",
@@ -104,9 +106,21 @@ function placeOf(path: PropertyKey[]): string {
   for (let i = 0; i < path.length; i++) {
     const key = path[i];
     const next = path[i + 1];
-    if (key === "questions" && typeof next === "number") {
-      parts.push(`問 ${next + 1}`);
-      i++;
+    if (key === "sections" && typeof next === "number") {
+      // 問題は「1-2」、セクションそのものは「セクション 1」（docs/design.md §16.2）
+      const q = path[i + 3];
+      if (path[i + 2] === "questions" && typeof q === "number") {
+        parts.push(`${next + 1}-${q + 1}`);
+        i += 3;
+      } else {
+        parts.push(`セクション ${next + 1}`);
+        i++;
+        const field = path[i + 1];
+        if (field === "title" || field === "body") {
+          parts.push(field === "title" ? "見出し" : "説明文");
+          i++;
+        }
+      }
     } else if (key === "options" && typeof next === "number") {
       parts.push(`選択肢 ${next + 1}`);
       i++;
@@ -224,7 +238,8 @@ export async function saveExamDraft(
             detail: {
               version: draft.version,
               baseVersion: draft.baseVersion,
-              questions: definition.questions.length,
+              sections: definition.sections.length,
+              questions: questionsOf(definition).length,
               ...(input.create ? { created: true } : {}),
               ...(input.rebase ? { rebased: true } : {}),
             },

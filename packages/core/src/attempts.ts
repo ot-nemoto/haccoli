@@ -14,6 +14,7 @@ import {
   type GradeItem,
   isAnswered,
   type Question,
+  questionsOf,
 } from "@haccoli/shared";
 import {
   choiceAnswerSchema,
@@ -321,7 +322,7 @@ export async function saveAnswer(
   const attempt = await getAttemptMeta(deps, input.attemptId);
   if (!attempt || attempt.candidateSub !== input.candidateSub) throw attemptNotFound();
   const exam = await getAttemptExam(deps, attempt);
-  const question = exam.questions.find((q) => q.qid === input.qid);
+  const question = questionsOf(exam).find((q) => q.qid === input.qid);
   if (!question) throw new NotFoundError("問題が見つかりません");
   // 書き込み時の条件でも確認するが、ファイルの検証（S3 の読み込み）の前に弾いておく
   if (effectiveStatus(attempt, nowOf(deps)) !== "IN_PROGRESS") {
@@ -424,7 +425,7 @@ export async function createUploadUrl(
     throw explainStateFailure(attempt, input.candidateSub, nowOf(deps));
   }
   const exam = await getAttemptExam(deps, attempt);
-  const question = exam.questions.find((q) => q.qid === input.qid);
+  const question = questionsOf(exam).find((q) => q.qid === input.qid);
   if (!question) throw new NotFoundError("問題が見つかりません");
   if (question.type !== "file") throw new ValidationError("ファイル提出の問題ではありません");
   assertZipFileName(input.fileName);
@@ -513,7 +514,9 @@ export function validateAnswer(question: Question, content: unknown): AnswerCont
 
 export function unansweredQuestions(exam: ExamDefinition, answers: AnswerRecord[]): string[] {
   const byQid = new Map(answers.map((a) => [a.qid, a.content]));
-  return exam.questions.filter((q) => !isAnswered(byQid.get(q.qid))).map((q) => q.qid);
+  return questionsOf(exam)
+    .filter((q) => !isAnswered(byQid.get(q.qid)))
+    .map((q) => q.qid);
 }
 
 // ---- 内部 ----
