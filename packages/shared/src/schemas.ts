@@ -162,7 +162,10 @@ export const examDraftSchema = z
     sections: z
       .array(draftSectionSchema)
       .max(MAX_SECTIONS)
-      .refine((ss) => questionCount(ss) <= MAX_QUESTIONS),
+      .refine(
+        (ss) => questionCount(ss) <= MAX_QUESTIONS,
+        `問題は全体で ${MAX_QUESTIONS} 問までです`,
+      ),
   })
   .strict();
 

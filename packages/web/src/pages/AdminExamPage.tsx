@@ -32,6 +32,7 @@ import {
   MAX_OPTIONS,
   MAX_QUESTIONS,
   MAX_SECTIONS,
+  move,
   moveQuestion,
   moveSection,
   nextOptionId,
@@ -429,6 +430,12 @@ function DefinitionForm(props: {
 }) {
   const { def } = props;
   const qids = allQids(def);
+  // セクションは ID を持たないため、画面だけの ID で部品を結び付ける（並べ替え・削除で、
+  // 追加欄の回答形式などの部品の状態が別のセクションに移らないように）
+  const seq = useRef(0);
+  const newKey = () => `section-${++seq.current}`;
+  const [keys, setKeys] = useState<string[]>(() => def.sections.map(() => newKey()));
+  const keyOf = (si: number) => keys[si] ?? `section-fallback-${si}`;
   return (
     <form aria-label="課題の編集" onSubmit={(e) => e.preventDefault()}>
       <section className="panel wide-panel">
@@ -452,13 +459,21 @@ function DefinitionForm(props: {
 
       {def.sections.map((section, si) => (
         <SectionEditor
-          // biome-ignore lint/suspicious/noArrayIndexKey: 部品は状態を持たない（すべて親の値）。セクションは ID を持たない
-          key={si}
+          key={keyOf(si)}
           def={def}
           index={si}
           section={section}
           qids={qids}
           onChange={props.onChange}
+          onMoveSection={(delta) => {
+            props.onChange(moveSection(def, si, delta));
+            setKeys(move(keys, si, delta));
+          }}
+          onRemoveSection={() => {
+            if (!canRemoveSection(def, si)) return;
+            props.onChange(removeSection(def, si));
+            setKeys(keys.filter((_, i) => i !== si));
+          }}
         />
       ))}
 
@@ -467,7 +482,10 @@ function DefinitionForm(props: {
           type="button"
           className="secondary"
           disabled={def.sections.length >= MAX_SECTIONS}
-          onClick={() => props.onChange(addSection(def))}
+          onClick={() => {
+            props.onChange(addSection(def));
+            setKeys([...keys, newKey()]);
+          }}
         >
           セクションを追加
         </button>
@@ -486,6 +504,8 @@ function SectionEditor(props: {
   section: DraftSection;
   qids: string[];
   onChange: (def: ExamDraftDefinition) => void;
+  onMoveSection: (delta: -1 | 1) => void;
+  onRemoveSection: () => void;
 }) {
   const { def, index: si, section } = props;
   const [addType, setAddType] = useState<QuestionType>("text");
@@ -506,7 +526,7 @@ function SectionEditor(props: {
             type="button"
             className="link"
             disabled={si === 0}
-            onClick={() => props.onChange(moveSection(def, si, -1))}
+            onClick={() => props.onMoveSection(-1)}
           >
             上へ
           </button>
@@ -514,7 +534,7 @@ function SectionEditor(props: {
             type="button"
             className="link"
             disabled={si === def.sections.length - 1}
-            onClick={() => props.onChange(moveSection(def, si, 1))}
+            onClick={() => props.onMoveSection(1)}
           >
             下へ
           </button>
@@ -527,7 +547,7 @@ function SectionEditor(props: {
                 ? undefined
                 : "中に問題があるセクションと、最後の 1 つは削除できません"
             }
-            onClick={() => props.onChange(removeSection(def, si))}
+            onClick={props.onRemoveSection}
           >
             削除
           </button>

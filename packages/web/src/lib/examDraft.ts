@@ -31,7 +31,6 @@ export function toDraft(def: ExamDefinition): ExamDraftDefinition {
   return structuredClone(def) as ExamDraftDefinition;
 }
 
-/** 新しい課題の最初の下書き */
 /** 新しい課題は、見出しが空のセクション 1 つと、問題 1 つから始める（docs/design.md §16.2） */
 export function emptyDraft(examId: string, title: string): ExamDraftDefinition {
   return {
