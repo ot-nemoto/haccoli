@@ -441,6 +441,8 @@ async function sessionFor(
     user: me,
     role,
     expiresAt: Date.now() + r.ExpiresIn * 1000,
+    // ログインした時刻（ここから 8 時間までトークンを更新できる。packages/web/src/auth/session.ts）
+    loginAt: Date.now(),
   });
 }
 

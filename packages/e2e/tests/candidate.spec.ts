@@ -108,6 +108,48 @@ test.describe
       }
     });
 
+    /** セッションの期限・ログインした時刻を書き換える（トークンはそのまま） */
+    const aged = (session: string, over: { expiresAt: number; loginAt: number }) =>
+      JSON.stringify({ ...JSON.parse(session), ...over });
+
+    test("アクセストークンの期限が切れていても、ログインから 8 時間以内なら自動で更新し、ログイン画面に移らない（docs/design.md §4.2）", async ({
+      browser,
+    }) => {
+      const session = aged(f.candidate.session, {
+        expiresAt: Date.now() - 60_000,
+        loginAt: Date.now() - 2 * 60 * 60 * 1000,
+      });
+      // 画面を開くと、一覧の API を呼ぶ前にリフレッシュトークンで更新する
+      await using s = await open(browser, session, "/exam");
+      await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      // 課題が 1 件なら課題の画面へ移るため、ログイン画面でないことだけを確かめる
+      expect(new URL(s.page.url()).pathname).not.toBe("/login");
+      // 更新したトークン（別のアクセストークン）と、延びた期限を保存している
+      await expect
+        .poll(async () => {
+          const saved = await s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
+          const parsed = JSON.parse(saved ?? "{}") as {
+            expiresAt?: number;
+            tokens?: { accessToken?: string };
+          };
+          return (
+            parsed.expiresAt !== undefined &&
+            parsed.expiresAt > Date.now() &&
+            parsed.tokens?.accessToken !== JSON.parse(session).tokens.accessToken
+          );
+        })
+        .toBe(true);
+    });
+
+    test("ログインから 8 時間を過ぎていたら、ログイン画面に移る", async ({ browser }) => {
+      const session = aged(f.candidate.session, {
+        expiresAt: Date.now() - 60_000,
+        loginAt: Date.now() - 8 * 60 * 60 * 1000 - 60_000,
+      });
+      await using s = await open(browser, session, "/exam");
+      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
+    });
+
     // リフレッシュトークンを失効させるので、このセッションを使うテストの最後に置く
     test("ログアウトすると、セッションを消してログイン画面に戻る", async ({ browser }) => {
       await using s = await open(browser, f.candidate.session, "/exam");
