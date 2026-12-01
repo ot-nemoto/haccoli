@@ -81,6 +81,31 @@ describe("callWithSession（docs/design.md §4.2）", () => {
     expect(gone.toLogin).toHaveBeenCalledTimes(1);
   });
 
+  it("更新が通信のエラーなら、ログアウトさせない（まだ使えるトークンはそのまま使い、切れていればエラーを投げる）", async () => {
+    const call = vi.fn(async (t: string) => t);
+    const offline = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const make = (s: Session) => {
+      const toLogin = vi.fn(async () => undefined);
+      const result = callWithSession({
+        session: s,
+        refresh: offline,
+        call,
+        toLogin,
+        isUnauthorized: (e) => e instanceof Unauthorized,
+        expired: () => new Error("expired"),
+        now: () => NOW,
+      });
+      return { result, toLogin };
+    };
+    const near = make(session({ expiresAt: NOW + 4 * MIN }));
+    await expect(near.result).resolves.toBe("old");
+    const gone = make(session({ expiresAt: NOW - MIN }));
+    await expect(gone.result).rejects.toThrow("Failed to fetch");
+    expect(gone.toLogin).not.toHaveBeenCalled();
+  });
+
   it("401 なら 1 回だけ更新して呼び直す。呼び直しも 401 ならログイン画面へ", async () => {
     const once = vi.fn(async (t: string) => {
       if (t === "old") throw new Unauthorized();

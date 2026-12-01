@@ -11,18 +11,21 @@ import { callWithSession } from "./tokenFlow.js";
  * ログイン画面へ遷移し、ログイン後に元の画面へ戻れるよう遷移元を渡す。
  */
 export function useApi() {
-  const { session, signOut, refresh } = useAuth();
+  // セッションは最新の値を読む（依存に入れない）。トークンを更新しても返す関数を変えず、
+  // それに依存した画面の読み込み（フォームの作り直し）を起こさないため
+  const { currentSession, signOut, refresh } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   return useCallback(
     async <T>(path: string, init?: RequestInit, read?: "json" | "blob"): Promise<T> =>
       callWithSession<T>({
-        session,
+        session: currentSession(),
         refresh,
         call: (accessToken) => apiFetch<T>(accessToken, path, init, read),
         toLogin: async () => {
-          const login = session ? ROLE_ROUTES[session.role].login : "/login";
+          const role = currentSession()?.role;
+          const login = role ? ROLE_ROUTES[role].login : "/login";
           await signOut();
           navigate(login, {
             replace: true,
@@ -32,6 +35,6 @@ export function useApi() {
         isUnauthorized: (e) => e instanceof ApiError && e.status === 401,
         expired: () => new ApiError(401, "UNAUTHORIZED", "ログインの有効期限が切れました"),
       }),
-    [session, refresh, signOut, navigate, location.pathname],
+    [currentSession, refresh, signOut, navigate, location.pathname],
   );
 }

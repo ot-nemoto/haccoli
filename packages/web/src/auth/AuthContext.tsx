@@ -9,7 +9,7 @@ import {
 } from "react";
 import { getMe } from "../api.js";
 import type { RuntimeConfig } from "../config.js";
-import { type AuthTokens, refreshTokens, revokeToken } from "./cognito.js";
+import { type AuthTokens, CognitoError, refreshTokens, revokeToken } from "./cognito.js";
 import type { ScreenRole } from "./roles.js";
 import {
   canRefresh,
@@ -37,6 +37,8 @@ interface AuthContextValue {
    * 更新できなければ（ログインから 8 時間を過ぎた・失効した・無効化された）undefined
    */
   refresh: () => Promise<Session | undefined>;
+  /** 最新のセッション（描画を待たずに、更新・ログアウトを反映した値） */
+  currentSession: () => Session | undefined;
 }
 
 export class WrongRoleError extends Error {}
@@ -73,18 +75,24 @@ export function AuthProvider(props: { config: RuntimeConfig; children: ReactNode
       }
       const s = createSession(tokens, me, expectedRole);
       saveSession(s);
+      // 描画を待たずに更新する（実行中のトークンの更新が、前のセッションで上書きしないように）
+      latest.current = s;
       setSession(s);
       return s;
     },
     [revoke],
   );
 
+  // セッションは参照から読み、トークンを更新しても関数が変わらないようにする（useApi の返す関数を
+  // 変えず、それに依存した画面の読み込み・フォームの作り直しを起こさないため）
   const signOut = useCallback(async () => {
-    const refreshToken = session?.tokens.refreshToken;
+    const refreshToken = latest.current?.tokens.refreshToken;
     clearSession();
+    // 描画を待たずに消す（実行中のトークンの更新が、ログアウトしたセッションを戻さないように）
+    latest.current = undefined;
     setSession(undefined);
     await revoke(refreshToken);
-  }, [revoke, session]);
+  }, [revoke]);
 
   const [refresh] = useState(() =>
     singleFlight(async (): Promise<Session | undefined> => {
@@ -99,15 +107,20 @@ export function AuthProvider(props: { config: RuntimeConfig; children: ReactNode
         latest.current = next;
         setSession(next);
         return next;
-      } catch {
-        return undefined;
+      } catch (e) {
+        // Cognito が拒否した（期限切れ・失効・無効化）ときだけ更新できないとする。
+        // 通信のエラーは投げ、ログアウトさせない（呼び出し側で、まだ使えるトークンならそのまま使う）
+        if (e instanceof CognitoError) return undefined;
+        throw e;
       }
     }),
   );
 
+  const currentSession = useCallback(() => latest.current, []);
+
   const value = useMemo(
-    () => ({ config, session, signIn, signOut, refresh }),
-    [config, session, signIn, signOut, refresh],
+    () => ({ config, session, signIn, signOut, refresh, currentSession }),
+    [config, session, signIn, signOut, refresh, currentSession],
   );
   return <AuthContext.Provider value={value}>{props.children}</AuthContext.Provider>;
 }

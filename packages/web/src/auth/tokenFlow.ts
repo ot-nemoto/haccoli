@@ -22,7 +22,10 @@ export function singleFlight<T>(fn: () => Promise<T>): () => Promise<T> {
  */
 export async function callWithSession<T>(opts: {
   session: Session | undefined;
-  /** 更新したセッション。更新できなければ undefined（同時の呼び出しでまとめるのは呼び出し側） */
+  /**
+   * 更新したセッション。更新できなければ（拒否された）undefined。通信のエラーは投げる
+   * （同時の呼び出しでまとめるのは呼び出し側）
+   */
   refresh: () => Promise<Session | undefined>;
   call: (accessToken: string) => Promise<T>;
   toLogin: () => Promise<void>;
@@ -39,8 +42,13 @@ export async function callWithSession<T>(opts: {
   let session = opts.session;
   if (!session) return fail();
   if (needsRefresh(session, now()) && canRefresh(session, now())) {
-    // 更新に失敗しても、まだ使えるトークンならそのまま使う（期限の 5 分前から更新するため）
-    session = (await opts.refresh()) ?? session;
+    // 更新に失敗しても、まだ使えるトークンならそのまま使う（期限の 5 分前から更新するため）。
+    // 通信のエラーで、トークンも切れていれば、そのエラーを投げる（ログアウトはさせない）
+    try {
+      session = (await opts.refresh()) ?? session;
+    } catch (e) {
+      if (isExpired(session, now())) throw e;
+    }
   }
   if (isExpired(session, now())) return fail();
   try {
