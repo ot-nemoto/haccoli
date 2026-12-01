@@ -235,7 +235,7 @@ export function adminRoutes(deps: AdminApiDeps) {
       attempt: toAdminAttempt(v.attempt),
       ...(v.candidate ? { candidateEmail: v.candidate.email } : {}),
       intro: v.exam.intro,
-      questions: v.exam.questions,
+      sections: v.exam.sections,
       answers: Object.fromEntries(
         v.answers.map((a) => [a.qid, { content: a.content, updatedAt: a.updatedAt }]),
       ),

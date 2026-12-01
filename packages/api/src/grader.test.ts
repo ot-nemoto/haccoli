@@ -113,10 +113,17 @@ describe("GET /attempts/:id", () => {
       answers: { q1: { content: { text: "回答" } } },
       grade: { items: {}, overallComment: "", version: 0 },
     });
-    expect(body.questions).toMatchObject([
-      { qid: "q1", evaluation: { scale: 5, comment: true } },
-      { qid: "q2", evaluation: { scale: 3, comment: false } },
+    // セクションの無い古い版は、見出し「問題」のセクション 1 つにまとめて返す（docs/design.md §16.5）
+    expect(body.sections).toMatchObject([
+      {
+        title: "問題",
+        questions: [
+          { qid: "q1", evaluation: { scale: 5, comment: true } },
+          { qid: "q2", evaluation: { scale: 3, comment: false } },
+        ],
+      },
     ]);
+    expect(body).not.toHaveProperty("questions");
     expect(body).not.toHaveProperty("candidateSub");
     expect(JSON.stringify(body)).not.toContain('"cand"');
     expect(JSON.stringify(body)).not.toContain("cand@example.com");

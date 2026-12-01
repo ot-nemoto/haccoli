@@ -6,6 +6,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { type Question, questionsOf } from "@haccoli/shared";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -36,25 +37,30 @@ const exam = parseExamDefinition({
   examId: "ex",
   title: "課題",
   intro: "",
-  questions: [
-    { qid: "q1", type: "text", body: "b", maxLength: 5 },
+  sections: [
     {
-      qid: "q2",
-      type: "choice",
-      body: "b",
-      options: [
-        { id: "a", label: "A" },
-        { id: "b", label: "B" },
-      ],
-    },
-    {
-      qid: "q3",
-      type: "choice",
-      body: "b",
-      multiple: true,
-      options: [
-        { id: "a", label: "A" },
-        { id: "b", label: "B" },
+      title: "セクション",
+      questions: [
+        { qid: "q1", type: "text", body: "b", maxLength: 5 },
+        {
+          qid: "q2",
+          type: "choice",
+          body: "b",
+          options: [
+            { id: "a", label: "A" },
+            { id: "b", label: "B" },
+          ],
+        },
+        {
+          qid: "q3",
+          type: "choice",
+          body: "b",
+          multiple: true,
+          options: [
+            { id: "a", label: "A" },
+            { id: "b", label: "B" },
+          ],
+        },
       ],
     },
   ],
@@ -303,11 +309,7 @@ describe("saveAnswer", () => {
 });
 
 describe("validateAnswer", () => {
-  const [q1, q2, q3] = exam.questions as [
-    (typeof exam.questions)[0],
-    (typeof exam.questions)[0],
-    (typeof exam.questions)[0],
-  ];
+  const [q1, q2, q3] = questionsOf(exam) as [Question, Question, Question];
 
   it("記述式は文字数（サロゲートペアは 1 文字）で上限を判定し、余分な項目を落とす", () => {
     expect(validateAnswer(q1, { text: "𠮷𠮷𠮷𠮷𠮷" })).toEqual({ text: "𠮷𠮷𠮷𠮷𠮷" });

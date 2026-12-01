@@ -26,7 +26,7 @@ export interface DataDeps {
 const MAX_DEFINITION_BYTES = 350_000;
 
 /**
- * exams/<examId>/ を読み込み、本文ファイル参照（intro / questions[].body）を
+ * exams/<examId>/ を読み込み、本文ファイル参照（intro / sections[].body / sections[].questions[].body）を
  * 展開して検証する（docs/design.md §5）。
  */
 export async function loadExamDir(dir: string): Promise<ExamDefinition> {
@@ -54,20 +54,34 @@ export async function loadExamDir(dir: string): Promise<ExamDefinition> {
   } catch (e) {
     throw new ValidationError(`exam.json を読み込めません: ${(e as Error).message}`);
   }
-  if (!Array.isArray(raw.questions))
-    throw new ValidationError("questions は配列で指定してください");
-
-  const questions = await Promise.all(
-    raw.questions.map(async (q: Record<string, unknown>, i: number) => {
-      const label = `questions[${i}]`;
-      return { ...q, body: await readText(q.body, `${label}.body`) };
+  // 問題はセクションに入れる（docs/design.md §16。直下の questions は検証で拒否する）
+  if (!Array.isArray(raw.sections)) {
+    throw new ValidationError("sections は配列で指定してください（問題はセクションに入れます）");
+  }
+  const sections = await Promise.all(
+    raw.sections.map(async (s: Record<string, unknown>, i: number) => {
+      const label = `sections[${i}]`;
+      if (!Array.isArray(s.questions)) {
+        throw new ValidationError(`${label}.questions は配列で指定してください`);
+      }
+      const questions = await Promise.all(
+        s.questions.map(async (q: Record<string, unknown>, j: number) => ({
+          ...q,
+          body: await readText(q.body, `${label}.questions[${j}].body`),
+        })),
+      );
+      return {
+        ...s,
+        ...(s.body !== undefined ? { body: await readText(s.body, `${label}.body`) } : {}),
+        questions,
+      };
     }),
   );
 
   return parseExamDefinition({
     ...raw,
     intro: await readText(raw.intro, "intro"),
-    questions,
+    sections,
   });
 }
 

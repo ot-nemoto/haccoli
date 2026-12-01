@@ -120,7 +120,7 @@ const draftOf = (examId: string, over: Partial<ExamDraftDefinition> = {}): ExamD
   examId,
   title: "課題",
   intro: "説明",
-  questions: [{ qid: "q1", type: "text", body: "問題文" }],
+  sections: [{ title: "見出し", questions: [{ qid: "q1", type: "text", body: "問題文" }] }],
   ...over,
 });
 
@@ -129,7 +129,7 @@ describe("saveExamDraft", () => {
     const examId = newId();
     const res = await saveExamDraft(deps, {
       examId,
-      definition: draftOf(examId, { questions: [] }),
+      definition: draftOf(examId, { sections: [{ title: "見出し", questions: [] }] }),
       version: 0,
       create: true,
       editor,
@@ -143,7 +143,7 @@ describe("saveExamDraft", () => {
       expect.objectContaining({
         action: "exam.save",
         target: { type: "exam", id: examId },
-        detail: { version: 1, baseVersion: 0, questions: 0, created: true },
+        detail: { version: 1, baseVersion: 0, sections: 1, questions: 0, created: true },
         actor: { type: "admin", sub: "sub-a", name: "管理 花子" },
       }),
     ]);
@@ -186,7 +186,9 @@ describe("saveExamDraft", () => {
     // 各項目は上限（10 万文字）以内でも、合わせると大きすぎる
     const big = draftOf(examId, {
       intro: "あ".repeat(100_000),
-      questions: [{ qid: "q1", type: "text", body: "あ".repeat(100_000) }],
+      sections: [
+        { title: "見出し", questions: [{ qid: "q1", type: "text", body: "あ".repeat(100_000) }] },
+      ],
     });
     await expect(
       saveExamDraft(deps, { examId, definition: big, version: 0, create: true, editor }),
@@ -237,16 +239,24 @@ describe("saveExamDraft（評価の設定）", () => {
     const res = await saveExamDraft(deps, {
       examId,
       definition: draftOf(examId, {
-        questions: [{ qid: "q1", type: "text", body: "問題文", evaluation: { scale: 3 } }],
+        sections: [
+          {
+            title: "見出し",
+            questions: [{ qid: "q1", type: "text", body: "問題文", evaluation: { scale: 3 } }],
+          },
+        ],
       }),
       version: 0,
       create: true,
       editor,
     });
     expect(res.problems).toEqual([]);
-    expect(res.draft.definition.questions[0]?.evaluation).toEqual({ scale: 3, comment: true });
+    expect(res.draft.definition.sections[0]?.questions[0]?.evaluation).toEqual({
+      scale: 3,
+      comment: true,
+    });
     expect(table.get(`EXAM#${examId}|DRAFT`)).toMatchObject({
-      definition: { questions: [{ evaluation: { scale: 3, comment: true } }] },
+      definition: { sections: [{ questions: [{ evaluation: { scale: 3, comment: true } }] }] },
     });
   });
 });
@@ -274,7 +284,7 @@ describe("publishExamDraft", () => {
     expect(table.get(`EXAM#${examId}|META`)).toMatchObject({ latestVersion: 1 });
     expect(table.get(`EXAM#${examId}|V#000001`)).toMatchObject({
       title: "課題",
-      definition: { questions: [{ qid: "q1", maxLength: 20_000 }] },
+      definition: { sections: [{ questions: [{ qid: "q1", maxLength: 20_000 }] }] },
     });
     // 下書きの版も進める（公開前に読み込んだ画面の保存で、公開の記録を消さない）
     expect(table.get(`EXAM#${examId}|DRAFT`)).toMatchObject({
@@ -310,12 +320,17 @@ describe("publishExamDraft", () => {
 
   it("公開の検証を通らない下書きは公開しない（直すべき点を示す）", async () => {
     const examId = await created({
-      questions: [{ qid: "q1", type: "choice", body: "", options: [{ id: "a", label: "A" }] }],
+      sections: [
+        {
+          title: "見出し",
+          questions: [{ qid: "q1", type: "choice", body: "", options: [{ id: "a", label: "A" }] }],
+        },
+      ],
     });
     const err = await publishExamDraft(deps, { examId, version: 1 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
-    expect((err as Error).message).toContain("問 1の本文");
-    expect((err as Error).message).toContain("問 1の選択肢");
+    expect((err as Error).message).toContain("1-1の本文");
+    expect((err as Error).message).toContain("1-1の選択肢");
     expect(table.get(`EXAM#${examId}|META`)?.latestVersion).toBeUndefined();
   });
 
@@ -331,7 +346,14 @@ describe("publishExamDraft", () => {
     // その後に CLI で v2 を投入する
     await publishExam(deps, {
       ...draftOf(examId, { title: "CLI で投入" }),
-      questions: [{ qid: "q1", type: "text", body: "問題文", maxLength: 100, evaluation: EVAL }],
+      sections: [
+        {
+          title: "見出し",
+          questions: [
+            { qid: "q1", type: "text", body: "問題文", maxLength: 100, evaluation: EVAL },
+          ],
+        },
+      ],
     });
     await expect(publishExamDraft(deps, { examId, version: 3 })).rejects.toThrow(StateError);
     // 画面が「元にした版は v2」と言って保存しても、元にした版は前の下書きの値（v1）のまま
@@ -385,7 +407,14 @@ describe("publishExamDraft", () => {
     const examId = newId();
     const def = {
       ...draftOf(examId),
-      questions: [{ qid: "q1", type: "text" as const, body: "b", maxLength: 10, evaluation: EVAL }],
+      sections: [
+        {
+          title: "見出し",
+          questions: [
+            { qid: "q1", type: "text" as const, body: "b", maxLength: 10, evaluation: EVAL },
+          ],
+        },
+      ],
     };
     await publishExam(deps, def);
     // 画面で v1 から編集を始めた後に、CLI で v2 を投入する
@@ -415,7 +444,12 @@ describe("publishExamDraft", () => {
     const examId = newId();
     await publishExam(deps, {
       ...draftOf(examId),
-      questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
+      sections: [
+        {
+          title: "見出し",
+          questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
+        },
+      ],
     });
     const res = await saveExamDraft(deps, {
       examId,
@@ -487,7 +521,12 @@ describe("publishExamDraft", () => {
     await expect(
       publishExam(deps, {
         ...draftOf(examId),
-        questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
+        sections: [
+          {
+            title: "見出し",
+            questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
+          },
+        ],
       }),
     ).resolves.toMatchObject({ version: 1 });
     // 画面の下書き（v0 を元にしたもの）は、もう公開できない
@@ -602,7 +641,10 @@ describe("Step 10 より前の課題（rubric あり・評価の設定なし。d
     const examId = newId();
     seedOld(examId);
     const view = await getExamForEdit(deps, examId);
-    for (const q of [view.latest?.questions[0], view.draft?.definition.questions[0]]) {
+    for (const q of [
+      view.latest?.sections[0]?.questions[0],
+      view.draft?.definition.sections[0]?.questions[0],
+    ]) {
       expect(q).toMatchObject({ qid: "q1", evaluation: { scale: 5, comment: true } });
       expect(q).not.toHaveProperty("rubric");
     }
@@ -619,26 +661,38 @@ describe("Step 10 より前の課題（rubric あり・評価の設定なし。d
       version: 2,
     });
     const v2 = table.get(`EXAM#${examId}|V#000002`)?.definition as ExamDraftDefinition;
-    expect(v2.questions[0]).toMatchObject({ evaluation: { scale: 5, comment: true } });
-    expect(v2.questions[0]).not.toHaveProperty("rubric");
+    expect(v2.sections[0]?.questions[0]).toMatchObject({ evaluation: { scale: 5, comment: true } });
+    expect(v2.sections[0]?.questions[0]).not.toHaveProperty("rubric");
+    expect(v2.sections[0]?.title).toBe("問題");
   });
 });
 
 describe("examProblems", () => {
-  it("直すべき点を日本語で、場所（問・選択肢）を添えて返す", () => {
+  it("直すべき点を日本語で、場所（セクション・「1-1」の番号・選択肢）を添えて返す", () => {
     const problems = examProblems({
       examId: "x",
       title: "",
       intro: "",
-      questions: [
-        { qid: "q1", type: "text", body: "ok" },
-        { qid: "q1", type: "choice", body: "", options: [{ id: "a", label: "" }] },
+      sections: [
+        { title: "", questions: [{ qid: "q1", type: "text", body: "ok" }] },
+        {
+          title: "応用",
+          questions: [{ qid: "q1", type: "choice", body: "", options: [{ id: "a", label: "" }] }],
+        },
+        { title: "空", questions: [] },
       ],
     });
     expect(problems).toContain("題名: 小さすぎる値: stringは1文字以上である必要があります");
-    expect(problems.some((p) => p.startsWith("問 2の本文"))).toBe(true);
-    expect(problems.some((p) => p.startsWith("問 2の選択肢 1の表示"))).toBe(true);
-    expect(problems.some((p) => p.startsWith("問題: qid が重複"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("セクション 1の見出し"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("2-1の本文"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("2-1の選択肢 1の表示"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("セクション 3の問題"))).toBe(true);
+    // qid はセクションをまたいで重ならない
+    expect(problems.some((p) => p.includes("qid が重複"))).toBe(true);
+    // セクションが 0 個も、公開の前に直すべき点として返す（下書きとしては保存できる）
+    expect(
+      examProblems({ ...draftOf("x"), sections: [] }).some((p) => p.startsWith("セクション")),
+    ).toBe(true);
     expect(examProblems(draftOf("x"))).toEqual([]);
   });
 });

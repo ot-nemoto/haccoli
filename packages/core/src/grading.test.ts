@@ -44,9 +44,14 @@ const exam = parseExamDefinition({
   examId: "ex",
   title: "課題",
   intro: "",
-  questions: [
-    { qid: "q1", type: "text", body: "b", evaluation: { scale: 5, comment: true } },
-    { qid: "q2", type: "file", body: "b", evaluation: { scale: 3, comment: false } },
+  sections: [
+    {
+      title: "セクション",
+      questions: [
+        { qid: "q1", type: "text", body: "b", evaluation: { scale: 5, comment: true } },
+        { qid: "q2", type: "file", body: "b", evaluation: { scale: 3, comment: false } },
+      ],
+    },
   ],
 });
 const attempt: AttemptRecord = {
@@ -377,7 +382,7 @@ describe("getGraderView", () => {
     ]);
     const view = await getGraderView(deps, "at1", "g1");
     expect(view.grade?.graderSub).toBe("g1");
-    expect(view.exam.questions[0]?.evaluation).toEqual({ scale: 5, comment: true });
+    expect(view.exam.sections[0]?.questions[0]?.evaluation).toEqual({ scale: 5, comment: true });
     expect(view.others.map((o) => [o.graderSub, o.status, o.grade?.graderSub])).toEqual([
       ["g2", "DONE", "g2"],
       ["g3", "DRAFT", undefined],

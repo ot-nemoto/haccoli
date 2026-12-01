@@ -1,4 +1,4 @@
-import type { CandidateQuestion } from "./exam.js";
+import type { CandidateSection } from "./exam.js";
 import type { AnswerContent } from "./schemas.js";
 
 export type {
@@ -78,8 +78,8 @@ export interface CandidateAttemptSummary {
 export interface CandidateAttemptDetail extends CandidateAttemptSummary {
   /** 冒頭説明（Markdown） */
   intro: string;
-  /** 未着手の間は空（問題は開始後に表示） */
-  questions: CandidateQuestion[];
+  /** セクション（見出し・説明文・問題。§16）。未着手の間は空（問題は開始後に表示） */
+  sections: CandidateSection[];
   answers: Record<string, SavedAnswer>;
 }
 

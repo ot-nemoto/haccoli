@@ -1,5 +1,5 @@
 import type { AnswerContent, AttemptStatus } from "./attempt.js";
-import type { Question } from "./exam.js";
+import type { Section } from "./exam.js";
 import type { GradeItem } from "./schemas.js";
 
 export type { GradeItem } from "./schemas.js";
@@ -80,8 +80,8 @@ export interface GraderAttemptDetail {
   /** 自分の割り当ての状態（割り当てられていなければ無い。無ければ評価できず、見るだけ） */
   assignmentStatus?: AssignmentStatus;
   intro: string;
-  /** 評価の設定を含む */
-  questions: Question[];
+  /** セクション（見出し・説明文・問題。§16）。問題は評価の設定を含む */
+  sections: Section[];
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
   /** 自分の評価（割り当てられていなければ空） */
   grade: GraderGrade;

@@ -126,13 +126,15 @@ describe("GET /attempts/:id", () => {
     setup({}, [{ SK: "ANS#q1", qid: "q1", content: { text: "回答" }, version: 2, updatedAt: NOW }]);
     const res = await call("/attempts/at1");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { questions: unknown[] };
+    const body = (await res.json()) as { sections: { title: string; questions: unknown[] }[] };
     expect(body).toMatchObject({
       intro: "# はじめに",
       status: "IN_PROGRESS",
       answers: { q1: { content: { text: "回答" }, version: 2 } },
     });
-    expect(body.questions).toHaveLength(3);
+    expect(body.sections).toHaveLength(1);
+    expect(body.sections[0]?.title).toBe("問題");
+    expect(body.sections[0]?.questions).toHaveLength(3);
     const text = JSON.stringify(body);
     expect(text).not.toContain("rubric");
     expect(text).not.toContain("秘密の基準");
@@ -144,7 +146,7 @@ describe("GET /attempts/:id", () => {
   it("開始前は問題を返さない", async () => {
     setup({ status: "NOT_STARTED", startedAt: undefined });
     const body = await (await call("/attempts/at1")).json();
-    expect(body).toMatchObject({ status: "NOT_STARTED", questions: [], answers: {} });
+    expect(body).toMatchObject({ status: "NOT_STARTED", sections: [], answers: {} });
   });
 
   it("他人の受験は 404", async () => {

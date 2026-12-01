@@ -58,7 +58,7 @@ export function graderRoutes(deps: ApiDeps) {
       ...(v.attempt.submittedAt ? { submittedAt: v.attempt.submittedAt } : {}),
       ...(v.assignment ? { assignmentStatus: v.assignment.status } : {}),
       intro: v.exam.intro,
-      questions: v.exam.questions,
+      sections: v.exam.sections,
       answers: Object.fromEntries(
         v.answers.map((a) => [a.qid, { content: a.content, updatedAt: a.updatedAt }]),
       ),

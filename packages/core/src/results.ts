@@ -1,4 +1,8 @@
-import { ADMIN_ATTEMPT_STATUS_LABELS, ASSIGNMENT_STATUS_LABELS } from "@haccoli/shared";
+import {
+  ADMIN_ATTEMPT_STATUS_LABELS,
+  ASSIGNMENT_STATUS_LABELS,
+  questionsOf,
+} from "@haccoli/shared";
 import {
   type AssignmentRecord,
   type AttemptRecord,
@@ -68,7 +72,7 @@ async function collectResults(
   const versions = [...new Set(attempts.map((a) => a.examVersion))].sort((a, b) => a - b);
   for (const v of versions) {
     const exam = await getExamVersion(deps, examId, v);
-    for (const q of exam?.questions ?? []) {
+    for (const q of exam ? questionsOf(exam) : []) {
       let rq = questions.find((x) => x.qid === q.qid);
       if (!rq) {
         rq = { qid: q.qid, scales: {}, comment: false };

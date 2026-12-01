@@ -12,6 +12,7 @@ import {
   type GradeItem,
   type GraderAssignmentSummary,
   type GraderAttemptListItem,
+  questionsOf,
   unevaluatedQuestions,
 } from "@haccoli/shared";
 import { listGradableAttemptPage } from "./admin-attempts.js";
@@ -335,7 +336,7 @@ export function validateGradeItems(
 ): Record<string, GradeItem> {
   const result: Record<string, GradeItem> = {};
   for (const [qid, item] of Object.entries(items)) {
-    const q = exam.questions.find((x) => x.qid === qid);
+    const q = questionsOf(exam).find((x) => x.qid === qid);
     if (!q) throw new ValidationError(`存在しない問題です: ${qid}`);
     const { scale, comment } = q.evaluation;
     if (
@@ -447,7 +448,7 @@ export async function finalizeGrade(
   if (!view.grade) throw new ValidationError("採点を保存してから確定してください");
   // 確かめるのは、確定する版の評価（画面で見ていた版と違えば、確定の条件でも失敗する）
   if (view.grade.version !== input.version) throw new VersionConflictError();
-  const missing = unevaluatedQuestions(view.exam.questions, view.grade.items);
+  const missing = unevaluatedQuestions(questionsOf(view.exam), view.grade.items);
   if (missing.length > 0) {
     throw new ValidationError(`評価していない問題があります: ${missing.join(", ")}`);
   }
