@@ -322,7 +322,7 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
     "Fn::Join": ["", [dataTable(t), `/index/${name}`]],
   });
 
-  it("API の Lambda は、業務データのテーブル（と GSI1）の 5 操作と、提出ファイルの 3 操作だけ", () => {
+  it("API の Lambda は、業務データのテーブル（と GSI1）の 5 操作、GSI2 の Query、提出ファイルの 3 操作だけ", () => {
     expect(statementsOf(prod, "ApiHandler")).toEqual([
       {
         Action: [
@@ -335,6 +335,8 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
         Effect: "Allow",
         Resource: [dataTable(prod), index(prod, "GSI1")],
       },
+      // 採点者の受験の一覧（docs/design.md §15.6）。Scan は与えない
+      { Action: "dynamodb:Query", Effect: "Allow", Resource: index(prod, "GSI2") },
       {
         Action: ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
         Effect: "Allow",

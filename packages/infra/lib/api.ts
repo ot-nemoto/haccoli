@@ -66,6 +66,13 @@ export class Api extends Construct {
         resources: [props.table.tableArn, `${props.table.tableArn}/index/GSI1`],
       }),
     );
+    // 採点者の受験の一覧（状態ごとの受験。docs/design.md §15.6）。GSI2 は読むだけ
+    this.handler.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["dynamodb:Query"],
+        resources: [`${props.table.tableArn}/index/GSI2`],
+      }),
+    );
     // 提出ファイル: 署名付き POST の発行（PutObject）、検証（GetObject）、差し替え時の削除
     this.handler.addToRolePolicy(
       new iam.PolicyStatement({
