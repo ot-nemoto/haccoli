@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearSession, createSession, isExpired, loadSession, saveSession } from "./session.js";
+import {
+  canRefresh,
+  clearSession,
+  createSession,
+  isExpired,
+  loadSession,
+  needsRefresh,
+  SESSION_MAX_MS,
+  saveSession,
+  withTokens,
+} from "./session.js";
 
 describe("session", () => {
   const me = { sub: "sub-1", name: "山田 太郎", roles: ["grader" as const, "admin" as const] };
@@ -69,6 +79,63 @@ describe("セッションの保存先（docs/design.md §4.2：localStorage は�
 
   it("localStorage にあるセッションは読まない", () => {
     local.setItem("haccoli.session", JSON.stringify(createSession(tokens, me, "candidate")));
+    expect(loadSession()).toBeUndefined();
+  });
+});
+
+describe("トークンの更新（docs/design.md §4.2）", () => {
+  const me = { sub: "sub-1", name: "山田 太郎", roles: ["admin" as const] };
+  const tokens = { idToken: "i", accessToken: "a", refreshToken: "r", expiresIn: 3600 };
+
+  it("期限の 5 分前から更新する。更新できるのはログインから 8 時間まで", () => {
+    const s = createSession(tokens, me, "admin", 0);
+    expect(s.loginAt).toBe(0);
+    expect(needsRefresh(s, 3_300_000 - 1)).toBe(false);
+    expect(needsRefresh(s, 3_300_000)).toBe(true);
+    expect(canRefresh(s, SESSION_MAX_MS - 1)).toBe(true);
+    expect(canRefresh(s, SESSION_MAX_MS)).toBe(false);
+    // リフレッシュトークン・ログインした時刻の無いセッションは更新しない
+    expect(canRefresh({ ...s, tokens: { ...tokens, refreshToken: undefined } }, 0)).toBe(false);
+    expect(canRefresh({ ...s, loginAt: undefined }, 0)).toBe(false);
+  });
+
+  it("更新したトークンでは、期限を延ばし、リフレッシュトークン・ログインした時刻は引き継ぐ", () => {
+    const s = createSession(tokens, me, "admin", 0);
+    const next = withTokens(s, { idToken: "i2", accessToken: "a2", expiresIn: 3600 }, 1_000_000);
+    expect(next.tokens).toEqual({
+      idToken: "i2",
+      accessToken: "a2",
+      refreshToken: "r",
+      expiresIn: 3600,
+    });
+    expect(next.expiresAt).toBe(1_000_000 + 3_600_000);
+    expect(next.loginAt).toBe(0);
+  });
+});
+
+describe("読み込み直したときのセッション（docs/design.md §4.2）", () => {
+  const me = { sub: "sub-1", name: "山田 太郎", roles: ["admin" as const] };
+  const tokens = { idToken: "i", accessToken: "a", refreshToken: "r", expiresIn: 3600 };
+  let store: Map<string, string>;
+  beforeEach(() => {
+    store = new Map();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("アクセストークンが切れていても、ログインから 8 時間以内なら読み込む。過ぎていれば読み込まない", () => {
+    vi.useFakeTimers();
+    saveSession(createSession(tokens, me, "admin", 0));
+    vi.setSystemTime(2 * 60 * 60 * 1000);
+    expect(loadSession()?.loginAt).toBe(0);
+    vi.setSystemTime(SESSION_MAX_MS);
     expect(loadSession()).toBeUndefined();
   });
 });

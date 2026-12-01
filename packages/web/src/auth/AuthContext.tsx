@@ -1,9 +1,26 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getMe } from "../api.js";
 import type { RuntimeConfig } from "../config.js";
-import { type AuthTokens, revokeToken } from "./cognito.js";
+import { type AuthTokens, refreshTokens, revokeToken } from "./cognito.js";
 import type { ScreenRole } from "./roles.js";
-import { clearSession, createSession, loadSession, type Session, saveSession } from "./session.js";
+import {
+  canRefresh,
+  clearSession,
+  createSession,
+  loadSession,
+  type Session,
+  saveSession,
+  withTokens,
+} from "./session.js";
+import { singleFlight } from "./tokenFlow.js";
 
 interface AuthContextValue {
   config: RuntimeConfig;
@@ -15,6 +32,11 @@ interface AuthContextValue {
    */
   signIn: (tokens: AuthTokens, expectedRole: ScreenRole) => Promise<Session>;
   signOut: () => Promise<void>;
+  /**
+   * リフレッシュトークンでトークンを更新する（docs/design.md §4.2）。同時に呼ばれても 1 回にまとめる。
+   * 更新できなければ（ログインから 8 時間を過ぎた・失効した・無効化された）undefined
+   */
+  refresh: () => Promise<Session | undefined>;
 }
 
 export class WrongRoleError extends Error {}
@@ -24,6 +46,9 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider(props: { config: RuntimeConfig; children: ReactNode }) {
   const { config } = props;
   const [session, setSession] = useState<Session | undefined>(() => loadSession());
+  // 非同期の更新から、最新のセッションを読むための参照
+  const latest = useRef(session);
+  latest.current = session;
 
   const revoke = useCallback(
     async (refreshToken: string | undefined) => {
@@ -61,9 +86,28 @@ export function AuthProvider(props: { config: RuntimeConfig; children: ReactNode
     await revoke(refreshToken);
   }, [revoke, session]);
 
+  const [refresh] = useState(() =>
+    singleFlight(async (): Promise<Session | undefined> => {
+      const current = latest.current;
+      const refreshToken = current?.tokens.refreshToken;
+      if (!current || !refreshToken || !canRefresh(current)) return undefined;
+      try {
+        const next = withTokens(current, await refreshTokens(config, refreshToken));
+        // 更新している間にログアウト・別の利用者でログインしていたら、使わない
+        if (latest.current?.tokens.refreshToken !== refreshToken) return undefined;
+        saveSession(next);
+        latest.current = next;
+        setSession(next);
+        return next;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+
   const value = useMemo(
-    () => ({ config, session, signIn, signOut }),
-    [config, session, signIn, signOut],
+    () => ({ config, session, signIn, signOut, refresh }),
+    [config, session, signIn, signOut, refresh],
   );
   return <AuthContext.Provider value={value}>{props.children}</AuthContext.Provider>;
 }
