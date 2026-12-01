@@ -36,7 +36,9 @@ export function addGradingCommands(program: Command, globals: Globals) {
 
   program
     .command("result:export")
-    .description("採点結果を CSV に出力する（受験 × 採点者ごとに 1 行。問題ごとの点数・コメント）")
+    .description(
+      "採点結果を CSV に出力する（受験 × 採点者ごとに 1 行。問題ごとの段階評価・段階数・コメント）",
+    )
     .requiredOption("--exam <examId>", "課題 ID")
     .option("--out <file>", "出力先", "results.csv")
     .action(async (opts: { exam: string; out: string }) => {

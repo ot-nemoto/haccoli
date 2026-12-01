@@ -248,6 +248,7 @@ export function adminRoutes(deps: AdminApiDeps) {
       grades: v.grades.map((g) => ({
         graderSub: g.graderSub,
         items: g.items,
+        ...(g.legacy ? { legacy: true } : {}),
         overallComment: g.overallComment,
         updatedAt: g.updatedAt,
         ...(g.finalizedAt ? { finalizedAt: g.finalizedAt } : {}),

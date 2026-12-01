@@ -31,17 +31,14 @@ export function AnswerView(props: {
 
   if (q.type === "choice") {
     const selected = content && "selected" in content ? content.selected : [];
-    const correct = q.rubric?.correct;
     if (selected.length === 0) return <p className="muted">未回答</p>;
     return (
       <ul className="choice-result">
         {q.options.map((o) => {
           const isSelected = selected.includes(o.id);
-          const isCorrect = correct?.includes(o.id);
           return (
             <li key={o.id} className={isSelected ? "selected" : undefined}>
               {isSelected ? "☑" : "☐"} {o.label}
-              {isCorrect && <span className="badge badge-correct">正解</span>}
             </li>
           );
         })}

@@ -174,6 +174,19 @@ button.secondary {
   color: #59636e;
   margin-bottom: 0.5rem;
 }
+/* 段階評価（1〜scale の選択） */
+.levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 0.75rem;
+}
+.levels legend {
+  width: 100%;
+  margin-bottom: 0.25rem;
+}
 .choice {
   display: flex;
   gap: 0.5rem;
@@ -272,13 +285,9 @@ table.list td {
   background: #ddf4ff;
   border-color: #54aeff;
 }
-.badge-assign-done,
-.badge-correct {
+.badge-assign-done {
   background: #dafbe1;
   border-color: #4ac26b;
-}
-.badge-correct {
-  margin-left: 0.5rem;
 }
 details.intro {
   margin: 1rem 0;

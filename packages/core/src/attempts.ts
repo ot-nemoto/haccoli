@@ -69,6 +69,8 @@ export interface AssignmentRecord {
 export interface GradeRecord {
   graderSub: string;
   items: Record<string, GradeItem>;
+  /** Step 10 より前の採点（点数で付けたもの。段階評価は無い。§15.9） */
+  legacy?: boolean;
   overallComment: string;
   version: number;
   updatedAt: string;
@@ -622,9 +624,21 @@ export function toAssignment(item: Record<string, unknown>): AssignmentRecord {
 }
 
 export function toGrade(item: Record<string, unknown>): GradeRecord {
+  // Step 10 より前の採点は点数（score）を持つ。今の形（level・comment）だけを読み、古い採点として印を付ける（§15.9）
+  const stored = (item.items as Record<string, Record<string, unknown>> | undefined) ?? {};
+  const items: Record<string, GradeItem> = {};
+  let legacy = false;
+  for (const [qid, v] of Object.entries(stored)) {
+    if (v.score !== undefined) legacy = true;
+    items[qid] = {
+      ...(typeof v.level === "number" ? { level: v.level } : {}),
+      ...(typeof v.comment === "string" && v.comment ? { comment: v.comment } : {}),
+    };
+  }
   return {
     graderSub: String(item.graderSub),
-    items: (item.items as Record<string, GradeItem> | undefined) ?? {},
+    items,
+    ...(legacy ? { legacy: true } : {}),
     overallComment: String(item.overallComment ?? ""),
     version: Number(item.version),
     updatedAt: String(item.updatedAt),

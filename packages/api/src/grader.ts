@@ -45,6 +45,7 @@ export function graderRoutes(deps: ApiDeps) {
       ),
       grade: {
         items: v.grade?.items ?? {},
+        ...(v.grade?.legacy ? { legacy: true } : {}),
         overallComment: v.grade?.overallComment ?? "",
         version: v.grade?.version ?? 0,
         ...(v.grade?.updatedAt ? { updatedAt: v.grade.updatedAt } : {}),

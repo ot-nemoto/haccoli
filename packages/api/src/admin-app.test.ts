@@ -868,6 +868,7 @@ describe("GET /api/admin/attempts/:attemptId", () => {
         PK: "ATTEMPT#att-1",
         SK: "GRADE#sub-g",
         graderSub: "sub-g",
+        // Step 10 より前の採点（点数）
         items: { q1: { score: 3, comment: "c" } },
         overallComment: "総評",
         version: 2,
@@ -891,14 +892,17 @@ describe("GET /api/admin/attempts/:attemptId", () => {
       attempt: { attemptId: "att-1", status: "GRADING" },
       candidateEmail: "sub-c@example.com",
       intro: "説明",
-      questions: [{ qid: "q1", rubric: "基準" }],
+      // Step 10 より前の版の採点情報（rubric）は除き、評価の設定は省略時の設定にする
+      questions: [{ qid: "q1", evaluation: { scale: 5, comment: true } }],
       answers: { q1: { updatedAt: "u1" } },
     });
+    expect(JSON.stringify(body.questions)).not.toContain("rubric");
     expect((body.assignments as unknown[]).length).toBe(2);
     expect(body.grades).toEqual([
       {
         graderSub: "sub-g",
-        items: { q1: { score: 3, comment: "c" } },
+        items: { q1: { comment: "c" } },
+        legacy: true,
         overallComment: "総評",
         updatedAt: "g1",
         finalizedAt: "f1",
@@ -1073,7 +1077,7 @@ describe("GET /api/admin/exams/:examId/results.csv", () => {
         PK: "ATTEMPT#att-1",
         SK: "GRADE#sub-g",
         graderSub: "sub-g",
-        items: { q1: { score: 1, comment } },
+        items: { q1: { level: 1, comment } },
         overallComment: "",
         version: 1,
         updatedAt: "u",

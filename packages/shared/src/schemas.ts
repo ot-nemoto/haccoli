@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { DEFAULT_EVALUATION, EVALUATION_SCALES } from "./exam.js";
 import { ROLES } from "./roles.js";
 
 /**
@@ -13,15 +14,19 @@ const id = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "英小文字・数字・ハイフン（先頭は英数字、63 文字以内）");
 
-/** 採点情報。候補者向け API では必ず除外する（§5.1） */
-export const rubricSchema = z
+// EVALUATION_SCALES と同じ値
+const scaleSchema = z.union([z.literal(3), z.literal(5)]);
+
+/**
+ * 問題ごとの評価の設定（docs/design.md §15.2）。候補者向け API では除外する。
+ * 省略時は 5 段階・コメントあり。配点・正解・採点基準（rubric）は持たない
+ */
+export const evaluationSchema = z
   .object({
-    /** 採点基準（Markdown） */
-    body: z.string().optional(),
-    /** 配点 */
-    points: z.number().nonnegative().optional(),
-    /** 選択式の正解（option id） */
-    correct: z.array(z.string()).optional(),
+    /** 段階数。評価は 1〜scale の整数（大きいほど良い） */
+    scale: scaleSchema,
+    /** 採点者のコメント欄を出すか */
+    comment: z.boolean(),
   })
   .strict();
 
@@ -29,7 +34,7 @@ const base = {
   qid: id,
   /** 問題文（Markdown） */
   body: z.string().min(1),
-  rubric: rubricSchema.optional(),
+  evaluation: evaluationSchema.default(() => ({ ...DEFAULT_EVALUATION })),
 };
 
 export const textQuestionSchema = z
@@ -50,11 +55,7 @@ export const choiceQuestionSchema = z
       .min(2)
       .refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, "選択肢 id が重複"),
   })
-  .strict()
-  .refine(
-    (q) => (q.rubric?.correct ?? []).every((c) => q.options.some((o) => o.id === c)),
-    "rubric.correct に存在しない選択肢 id があります",
-  );
+  .strict();
 
 export const fileQuestionSchema = z
   .object({
@@ -101,12 +102,8 @@ export const draftQuestionSchema = z
     qid: draftId,
     type: z.enum(["text", "choice", "file"]),
     body: draftText,
-    rubric: z
-      .object({
-        body: draftText.optional(),
-        points: z.number().nonnegative().optional(),
-        correct: z.array(draftId).max(50).optional(),
-      })
+    evaluation: z
+      .object({ scale: scaleSchema.optional(), comment: z.boolean().optional() })
       .strict()
       .optional(),
     maxLength: z.number().int().positive().max(100_000).optional(),
@@ -160,7 +157,6 @@ export const adminPublishDraftRequestSchema = z
   .object({ version: z.number().int().positive() })
   .strict();
 
-export type Rubric = z.infer<typeof rubricSchema>;
 export type TextQuestion = z.infer<typeof textQuestionSchema>;
 export type ChoiceQuestion = z.infer<typeof choiceQuestionSchema>;
 export type FileQuestion = z.infer<typeof fileQuestionSchema>;
@@ -203,10 +199,18 @@ export const saveAnswerRequestSchema = z
   .strict();
 export type SaveAnswerRequest = { content: AnswerContent; version: number };
 
-/** 採点（問題ごとの点数・コメント）。集計ルールは別途検討（§6.1 Grade） */
+/**
+ * 採点（問題ごとの段階評価・コメント。§15.3）。段階の上限（その問題の scale）と、
+ * コメント欄の有無は課題定義によるため、サーバーが課題定義と照らして確かめる
+ */
 export const gradeItemSchema = z
   .object({
-    score: z.number().finite().nonnegative().optional(),
+    level: z
+      .number()
+      .int()
+      .min(1)
+      .max(Math.max(...EVALUATION_SCALES))
+      .optional(),
     comment: z.string().max(10_000).optional(),
   })
   .strict();

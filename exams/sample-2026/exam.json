@@ -8,9 +8,9 @@
       "type": "text",
       "body": "questions/q1.md",
       "maxLength": 4000,
-      "rubric": {
-        "body": "rubrics/q1.md",
-        "points": 50
+      "evaluation": {
+        "scale": 5,
+        "comment": true
       }
     },
     {
@@ -36,9 +36,9 @@
           "label": "PATCH"
         }
       ],
-      "rubric": {
-        "correct": ["c"],
-        "points": 20
+      "evaluation": {
+        "scale": 3,
+        "comment": false
       }
     },
     {
@@ -64,9 +64,9 @@
           "label": "認可チェックを画面側だけで行う"
         }
       ],
-      "rubric": {
-        "correct": ["b", "c"],
-        "points": 30
+      "evaluation": {
+        "scale": 3,
+        "comment": false
       }
     },
     {
@@ -77,9 +77,9 @@
         "maxSizeMB": 20,
         "extensions": [".zip"]
       },
-      "rubric": {
-        "body": "rubrics/q4.md",
-        "points": 0
+      "evaluation": {
+        "scale": 5,
+        "comment": true
       }
     }
   ]

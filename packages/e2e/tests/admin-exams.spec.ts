@@ -65,13 +65,21 @@ test.describe
         .getByLabel("問題文（Markdown）")
         .fill("あなたの好きな **アルゴリズム** を説明してください。");
       // 保存できない値は、保存の前に項目を示す
-      await q1.getByLabel("配点").fill("-1");
+      await q1.getByLabel("最大文字数").fill("0");
       await page.getByRole("button", { name: "下書きを保存" }).click();
       await expect(page.getByRole("region", { name: "保存できない値" })).toContainText(
-        "問 1の配点: 0 以上の数を入れてください",
+        "問 1の最大文字数: 1〜100,000 の整数を入れてください",
       );
-      await q1.getByLabel("配点").fill("10");
+      await q1.getByLabel("最大文字数").fill("2000");
       await expect(page.getByRole("region", { name: "保存できない値" })).toHaveCount(0);
+      // 評価の設定（docs/design.md §15.2）。新しい問題は 5 段階・コメント欄あり
+      await expect(q1.getByLabel("評価の段階")).toHaveValue("5");
+      await expect(q1.getByLabel("採点者のコメント欄を出す")).toBeChecked();
+      await q1.getByLabel("評価の段階").selectOption("3");
+      await q1.getByLabel("採点者のコメント欄を出す").uncheck();
+      // 配点・正解・採点基準の欄は無い
+      await expect(q1.getByLabel("配点")).toHaveCount(0);
+      await expect(q1.getByLabel(/採点基準/)).toHaveCount(0);
 
       // 選択式の問題を足す
       await page
@@ -86,19 +94,16 @@ test.describe
       await q2.getByLabel("選択肢 2 の表示").fill("POST");
       await q2.getByRole("button", { name: "選択肢を追加" }).click();
       await q2.getByLabel("選択肢 3 の表示").fill("PUT");
-      await q2.getByLabel("選択肢 1 は正解").check();
-      await q2.getByLabel("選択肢 3 は正解").check();
-      // 正解の選択肢を消すと正解からも外れ、消えない ID が残らない（足し直して正解に戻す）
+      // 正解の欄は無い
+      await expect(q2.getByLabel(/は正解/)).toHaveCount(0);
       await q2.getByRole("button", { name: "選択肢を追加" }).click();
       await q2.getByLabel("選択肢 4 の表示").fill("DELETE");
-      await q2.getByLabel("選択肢 4 は正解").check();
       await q2
         .getByRole("row")
         .filter({ has: page.getByLabel("選択肢 4 の表示") })
         .getByRole("button", { name: "削除" })
         .click();
       await expect(q2.getByLabel("選択肢 4 の表示")).toHaveCount(0);
-      await q2.getByLabel("配点").fill("5");
       await expect(page.getByText("保存していない変更があります")).toBeVisible();
 
       await page.getByRole("button", { name: "下書きを保存" }).click();
@@ -125,7 +130,9 @@ test.describe
       await expect(row).toContainText("未公開");
     });
 
-    test("プレビューで候補者の画面と採点基準を確かめ、公開する", async ({ browser }, testInfo) => {
+    test("プレビューで候補者の画面と評価の設定を確かめ、公開する", async ({
+      browser,
+    }, testInfo) => {
       await using s = await openPage(browser, f.webUrl, f.admin.session, `/admin/exams/${examId}`);
       const page = s.page;
       await page.getByRole("tab", { name: "プレビュー" }).click();
@@ -134,8 +141,10 @@ test.describe
       await expect(preview.locator("strong", { hasText: "アルゴリズム" })).toBeVisible();
       // 候補者と同じ回答欄（回答はできない）
       await expect(preview.getByRole("checkbox", { name: "PUT" })).toBeDisabled();
-      await expect(preview).toContainText("正解：GET・PUT");
-      await expect(preview).toContainText("採点基準（10 点満点）");
+      await expect(preview).toContainText("3 段階・コメント欄なし");
+      await expect(preview).toContainText("5 段階・コメント欄あり");
+      await expect(preview).not.toContainText("正解");
+      await expect(preview).not.toContainText("採点基準");
       await page.screenshot({ path: testInfo.outputPath("exam-preview.png"), fullPage: true });
 
       await page.getByRole("button", { name: "公開する" }).click();
@@ -148,11 +157,17 @@ test.describe
       // 公開した版は、公開時の検証（既定値の補完を含む）を通った定義になっている
       const v1 = await getExamVersion(ctx.deps, examId, 1);
       expect(v1?.questions.map((q) => q.qid)).toEqual(["q1", "q2"]);
+      expect(v1?.questions[0]).toMatchObject({
+        type: "text",
+        maxLength: 2000,
+        evaluation: { scale: 3, comment: false },
+      });
       expect(v1?.questions[1]).toMatchObject({
         type: "choice",
         multiple: true,
-        rubric: { correct: ["a", "c"], points: 5 },
+        evaluation: { scale: 5, comment: true },
       });
+      expect(v1?.questions[1]).not.toHaveProperty("rubric");
 
       await page.getByRole("link", { name: "課題の一覧へ" }).click();
       const row = page.getByRole("table", { name: "課題の一覧" }).getByRole("row").filter({

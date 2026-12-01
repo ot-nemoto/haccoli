@@ -1,5 +1,9 @@
 import { GetCommand, QueryCommand, ScanCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import type { ExamDefinition, ExamDraftDefinition } from "@haccoli/shared";
+import {
+  type ExamDefinition,
+  type ExamDraftDefinition,
+  normalizeDefinition,
+} from "@haccoli/shared";
 import { examDefinitionSchema, examDraftSchema } from "@haccoli/shared/schemas";
 import * as z from "zod";
 import { type AuditDeps, auditPut } from "./audit.js";
@@ -81,9 +85,9 @@ const FIELD_LABELS: Record<string, string> = {
   qid: "問題 ID",
   type: "回答形式",
   body: "本文",
-  rubric: "採点基準",
-  points: "配点",
-  correct: "正解",
+  evaluation: "評価の設定",
+  scale: "段階",
+  comment: "コメント欄",
   maxLength: "最大文字数",
   multiple: "複数選択",
   options: "選択肢",
@@ -106,8 +110,6 @@ function placeOf(path: PropertyKey[]): string {
     } else if (key === "options" && typeof next === "number") {
       parts.push(`選択肢 ${next + 1}`);
       i++;
-    } else if (key === "body" && path[i - 1] === "rubric") {
-      parts[parts.length - 1] = "採点基準";
     } else if (typeof key === "number") {
       parts.push(`${key + 1} 番目`);
     } else {
@@ -137,7 +139,8 @@ export async function saveExamDraft(
 ): Promise<{ draft: ExamDraftRecord; problems: string[] }> {
   const parsed = examDraftSchema.safeParse(input.definition);
   if (!parsed.success) throw new ValidationError("下書きの形が不正です");
-  const definition = parsed.data;
+  // 評価の設定の足りない項目は省略時の設定で補って保存する（読み出したときと、直すべき点の数え方をそろえる）
+  const definition = normalizeDefinition(parsed.data);
   if (definition.examId !== input.examId) {
     throw new ValidationError("課題 ID は変更できません");
   }
@@ -463,7 +466,8 @@ async function getDraft(deps: DataDeps, examId: string): Promise<ExamDraftRecord
   if (!i) return undefined;
   return {
     examId: String(i.examId),
-    definition: i.definition as ExamDraftDefinition,
+    // Step 10 より前の下書きは採点情報（rubric）を持つ。今の形にして、保存・公開で拒否されないようにする（§15.9）
+    definition: normalizeDefinition(i.definition as ExamDraftDefinition),
     version: Number(i.version),
     baseVersion: Number(i.baseVersion),
     updatedAt: String(i.updatedAt),

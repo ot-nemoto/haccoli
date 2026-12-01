@@ -1,9 +1,11 @@
-import type {
-  AdminExam,
-  CandidateQuestion,
-  DraftQuestion,
-  ExamDefinition,
-  ExamDraftDefinition,
+import {
+  type AdminExam,
+  type CandidateQuestion,
+  DEFAULT_EVALUATION,
+  type DraftQuestion,
+  type Evaluation,
+  type ExamDefinition,
+  type ExamDraftDefinition,
 } from "@haccoli/shared";
 
 /** 課題の編集画面の計算（docs/design.md §14.5・§14.7） */
@@ -39,25 +41,24 @@ export function nextQid(used: readonly string[]): string {
 }
 
 export function newQuestion(type: QuestionType, used: readonly string[]): DraftQuestion {
-  return withType({ qid: nextQid(used), type, body: "" }, type);
+  return withType(
+    { qid: nextQid(used), type, body: "", evaluation: { ...DEFAULT_EVALUATION } },
+    type,
+  );
+}
+
+/** 問題の評価の設定（未設定の項目は省略時の設定。docs/design.md §15.2） */
+export function evaluationOf(q: Pick<DraftQuestion, "evaluation">): Evaluation {
+  return { ...DEFAULT_EVALUATION, ...q.evaluation };
 }
 
 /**
  * 回答形式を変える。その形式で使わない項目（選択肢・最大文字数など）は消し、使う項目は既定値で補う。
- * 問題文・採点基準の本文と配点は残す（選択式の正解だけは消す）
+ * 問題文と評価の設定は残す
  */
 export function withType(q: DraftQuestion, type: QuestionType): DraftQuestion {
-  const { maxLength, multiple, options, file, rubric, ...rest } = q;
-  const keepRubric = rubric
-    ? (({ correct, ...r }) => (type === "choice" ? { ...r, ...(correct ? { correct } : {}) } : r))(
-        rubric,
-      )
-    : undefined;
-  const base = {
-    ...rest,
-    type,
-    ...(keepRubric && Object.keys(keepRubric).length > 0 ? { rubric: keepRubric } : {}),
-  };
+  const { maxLength, multiple, options, file, ...rest } = q;
+  const base = { ...rest, type };
   switch (type) {
     case "text":
       return { ...base, maxLength: maxLength ?? DEFAULT_MAX_LENGTH };
@@ -151,47 +152,21 @@ export const DRAFT_STATE_LABELS: Record<DraftState, string> = {
 /** 課題 ID の形（packages/shared の examDefinitionSchema と同じ） */
 export const EXAM_ID_PATTERN = "[a-z0-9][a-z0-9\\-]{0,62}";
 
-// ---- 選択肢と正解 ----
+// ---- 選択肢 ----
 
-/** 正解を設定する。正解が無くなったら採点基準から消し、採点基準が空なら採点基準ごと消す */
-function withCorrect(q: DraftQuestion, correct: string[]): DraftQuestion {
-  const { rubric, ...rest } = q;
-  const { correct: _, ...others } = rubric ?? {};
-  const next = correct.length > 0 ? { ...others, correct } : others;
-  return Object.keys(next).length > 0 ? { ...rest, rubric: next } : rest;
-}
-
-/** 選択肢を削除する。正解に指定していれば、正解からも外す */
+/** 選択肢を削除する */
 export function removeOption(q: DraftQuestion, index: number): DraftQuestion {
-  const removed = q.options?.[index];
-  const options = (q.options ?? []).filter((_, i) => i !== index);
-  const correct = (q.rubric?.correct ?? []).filter((c) => c !== removed?.id);
-  return withCorrect({ ...q, options }, correct);
+  return { ...q, options: (q.options ?? []).filter((_, i) => i !== index) };
 }
 
-/** 選択肢の ID を変える。正解に指定していれば、正解の ID も付け替える */
+/** 選択肢の ID を変える */
 export function renameOption(q: DraftQuestion, index: number, id: string): DraftQuestion {
-  const before = q.options?.[index]?.id;
-  const options = (q.options ?? []).map((o, i) => (i === index ? { ...o, id } : o));
-  const correct = (q.rubric?.correct ?? []).map((c) => (c === before ? id : c));
-  return withCorrect({ ...q, options }, correct);
+  return { ...q, options: (q.options ?? []).map((o, i) => (i === index ? { ...o, id } : o)) };
 }
 
-/** 正解の指定を切り替える。単一選択なら、正解は 1 つだけにする */
-export function toggleCorrect(q: DraftQuestion, id: string, on: boolean): DraftQuestion {
-  const current = q.rubric?.correct ?? [];
-  const correct = on
-    ? q.multiple
-      ? [...current.filter((c) => c !== id), id]
-      : [id]
-    : current.filter((c) => c !== id);
-  return withCorrect(q, correct);
-}
-
-/** 複数選択を切り替える。単一選択にしたら、正解は最初の 1 つだけ残す */
+/** 複数選択を切り替える */
 export function setMultiple(q: DraftQuestion, multiple: boolean): DraftQuestion {
-  const correct = q.rubric?.correct ?? [];
-  return withCorrect({ ...q, multiple }, multiple ? correct : correct.slice(0, 1));
+  return { ...q, multiple };
 }
 
 // ---- 保存の前の確認 ----
@@ -216,13 +191,6 @@ export function draftInputErrors(def: ExamDraftDefinition): string[] {
     const at = `問 ${i + 1}`;
     if (q.qid.length > 63) errors.push(`${at}の問題 ID: 63 文字以内にしてください`);
     if (q.body.length > MAX_TEXT) errors.push(`${at}の問題文: 長すぎます`);
-    if (q.rubric?.body !== undefined && q.rubric.body.length > MAX_TEXT) {
-      errors.push(`${at}の採点基準: 長すぎます`);
-    }
-    const points = q.rubric?.points;
-    if (points !== undefined && !(Number.isFinite(points) && points >= 0)) {
-      errors.push(`${at}の配点: 0 以上の数を入れてください`);
-    }
     if (
       q.maxLength !== undefined &&
       !(Number.isInteger(q.maxLength) && q.maxLength >= 1 && q.maxLength <= MAX_TEXT)

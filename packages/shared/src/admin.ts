@@ -174,6 +174,8 @@ export interface AdminAssignment {
 export interface AdminGrade {
   graderSub: string;
   items: Record<string, GradeItem>;
+  /** Step 10 より前の採点（点数で付けたもの。段階評価は無い。§15.9） */
+  legacy?: boolean;
   overallComment: string;
   updatedAt: string;
   finalizedAt?: string;
@@ -185,7 +187,7 @@ export interface AdminAttemptDetail {
   /** 候補者のメールアドレス（個人データを削除した後は無い） */
   candidateEmail?: string;
   intro: string;
-  /** 採点基準（rubric）を含む */
+  /** 評価の設定を含む */
   questions: Question[];
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
   assignments: AdminAssignment[];

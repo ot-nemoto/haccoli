@@ -114,6 +114,8 @@ let seq = 0;
 /** テストごとに別の課題 ID（getExamVersion のキャッシュを共有しない） */
 const newId = () => `ex-${++seq}`;
 
+const EVAL = { scale: 5 as const, comment: true };
+
 const draftOf = (examId: string, over: Partial<ExamDraftDefinition> = {}): ExamDraftDefinition => ({
   examId,
   title: "課題",
@@ -229,6 +231,26 @@ describe("saveExamDraft", () => {
   });
 });
 
+describe("saveExamDraft（評価の設定）", () => {
+  it("評価の設定の足りない項目は省略時の設定で補って保存し、直すべき点に数えない", async () => {
+    const examId = newId();
+    const res = await saveExamDraft(deps, {
+      examId,
+      definition: draftOf(examId, {
+        questions: [{ qid: "q1", type: "text", body: "問題文", evaluation: { scale: 3 } }],
+      }),
+      version: 0,
+      create: true,
+      editor,
+    });
+    expect(res.problems).toEqual([]);
+    expect(res.draft.definition.questions[0]?.evaluation).toEqual({ scale: 3, comment: true });
+    expect(table.get(`EXAM#${examId}|DRAFT`)).toMatchObject({
+      definition: { questions: [{ evaluation: { scale: 3, comment: true } }] },
+    });
+  });
+});
+
 describe("publishExamDraft", () => {
   async function created(over: Partial<ExamDraftDefinition> = {}) {
     const examId = newId();
@@ -309,7 +331,7 @@ describe("publishExamDraft", () => {
     // その後に CLI で v2 を投入する
     await publishExam(deps, {
       ...draftOf(examId, { title: "CLI で投入" }),
-      questions: [{ qid: "q1", type: "text", body: "問題文", maxLength: 100 }],
+      questions: [{ qid: "q1", type: "text", body: "問題文", maxLength: 100, evaluation: EVAL }],
     });
     await expect(publishExamDraft(deps, { examId, version: 3 })).rejects.toThrow(StateError);
     // 画面が「元にした版は v2」と言って保存しても、元にした版は前の下書きの値（v1）のまま
@@ -363,7 +385,7 @@ describe("publishExamDraft", () => {
     const examId = newId();
     const def = {
       ...draftOf(examId),
-      questions: [{ qid: "q1", type: "text" as const, body: "b", maxLength: 10 }],
+      questions: [{ qid: "q1", type: "text" as const, body: "b", maxLength: 10, evaluation: EVAL }],
     };
     await publishExam(deps, def);
     // 画面で v1 から編集を始めた後に、CLI で v2 を投入する
@@ -393,7 +415,7 @@ describe("publishExamDraft", () => {
     const examId = newId();
     await publishExam(deps, {
       ...draftOf(examId),
-      questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10 }],
+      questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
     });
     const res = await saveExamDraft(deps, {
       examId,
@@ -465,7 +487,7 @@ describe("publishExamDraft", () => {
     await expect(
       publishExam(deps, {
         ...draftOf(examId),
-        questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10 }],
+        questions: [{ qid: "q1", type: "text", body: "b", maxLength: 10, evaluation: EVAL }],
       }),
     ).resolves.toMatchObject({ version: 1 });
     // 画面の下書き（v0 を元にしたもの）は、もう公開できない
@@ -526,6 +548,79 @@ describe("未公開の課題", () => {
     });
     expect(view.versions).toEqual([{ version: 1, title: "下書きの題名", publishedAt: NOW }]);
     await expect(getExamForEdit(deps, newId())).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("Step 10 より前の課題（rubric あり・評価の設定なし。docs/design.md §15.9）", () => {
+  /** 古い形の版（v1）と下書きを、テーブルに直接置く */
+  function seedOld(examId: string) {
+    const old = {
+      examId,
+      title: "古い課題",
+      intro: "説明",
+      questions: [
+        {
+          qid: "q1",
+          type: "text",
+          body: "問題文",
+          maxLength: 100,
+          rubric: { body: "基準", points: 10 },
+        },
+      ],
+    };
+    table.set(`EXAM#${examId}|META`, {
+      PK: `EXAM#${examId}`,
+      SK: "META",
+      type: "Exam",
+      examId,
+      title: "古い課題",
+      latestVersion: 1,
+      updatedAt: NOW,
+    });
+    table.set(`EXAM#${examId}|V#000001`, {
+      PK: `EXAM#${examId}`,
+      SK: "V#000001",
+      version: 1,
+      title: "古い課題",
+      definition: old,
+      publishedAt: NOW,
+    });
+    table.set(`EXAM#${examId}|DRAFT`, {
+      PK: `EXAM#${examId}`,
+      SK: "DRAFT",
+      type: "ExamDraft",
+      examId,
+      definition: { ...old, title: "古い課題（編集中）" },
+      version: 1,
+      baseVersion: 1,
+      updatedAt: NOW,
+      updatedBy: editor,
+    });
+  }
+
+  it("編集の画面には、rubric を除き、省略時の評価の設定を入れて返す", async () => {
+    const examId = newId();
+    seedOld(examId);
+    const view = await getExamForEdit(deps, examId);
+    for (const q of [view.latest?.questions[0], view.draft?.definition.questions[0]]) {
+      expect(q).toMatchObject({ qid: "q1", evaluation: { scale: 5, comment: true } });
+      expect(q).not.toHaveProperty("rubric");
+    }
+    expect(view.draft?.problems).toEqual([]);
+  });
+
+  // 下書きと最新版で rubric だけが違っても、今の形では同じ内容なので、版は作らない（unchanged）。
+  // ここでは題名を変えた下書きを公開する
+  it("古い下書きのまま公開でき、公開した版は rubric を持たない", async () => {
+    const examId = newId();
+    seedOld(examId);
+    await expect(publishExamDraft(deps, { examId, version: 1 })).resolves.toMatchObject({
+      kind: "published",
+      version: 2,
+    });
+    const v2 = table.get(`EXAM#${examId}|V#000002`)?.definition as ExamDraftDefinition;
+    expect(v2.questions[0]).toMatchObject({ evaluation: { scale: 5, comment: true } });
+    expect(v2.questions[0]).not.toHaveProperty("rubric");
   });
 });
 

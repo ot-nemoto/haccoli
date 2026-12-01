@@ -5,7 +5,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it } from "vitest";
-import { loadExamDir, parseExamDefinition, publishExam } from "./exams.js";
+import { getExamVersion, loadExamDir, parseExamDefinition, publishExam } from "./exams.js";
 
 function makeExamDir(examJson: object, files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "exam-"));
@@ -22,7 +22,7 @@ const validJson = {
   title: "サンプル",
   intro: "intro.md",
   questions: [
-    { qid: "q1", type: "text", body: "q1.md", rubric: { body: "r1.md", points: 10 } },
+    { qid: "q1", type: "text", body: "q1.md", evaluation: { scale: 3, comment: false } },
     {
       qid: "q2",
       type: "choice",
@@ -31,11 +31,10 @@ const validJson = {
         { id: "a", label: "A" },
         { id: "b", label: "B" },
       ],
-      rubric: { correct: ["a"] },
     },
   ],
 };
-const validFiles = { "intro.md": "# 説明", "q1.md": "問1", "r1.md": "基準", "q2.md": "問2" };
+const validFiles = { "intro.md": "# 説明", "q1.md": "問1", "q2.md": "問2" };
 
 describe("loadExamDir", () => {
   it("本文ファイルを展開し、既定値を補う", async () => {
@@ -44,9 +43,13 @@ describe("loadExamDir", () => {
     expect(def.questions[0]).toMatchObject({
       body: "問1",
       maxLength: 20000,
-      rubric: { body: "基準", points: 10 },
+      evaluation: { scale: 3, comment: false },
     });
-    expect(def.questions[1]).toMatchObject({ multiple: false });
+    // 評価の設定を省略したら 5 段階・コメントあり（docs/design.md §15.2）
+    expect(def.questions[1]).toMatchObject({
+      multiple: false,
+      evaluation: { scale: 5, comment: true },
+    });
   });
 
   it("課題ディレクトリ外のファイル参照は拒否する", async () => {
@@ -77,7 +80,17 @@ describe("parseExamDefinition", () => {
     ["問題なし", { ...base }],
     ["qid 重複", { ...base, questions: [choice({}), choice({})] }],
     ["未知の項目", { ...base, questions: [choice({ foo: 1 })] }],
-    ["正解に存在しない選択肢", { ...base, questions: [choice({ rubric: { correct: ["z"] } })] }],
+    // 配点・正解・採点基準（rubric）は無くした（docs/design.md §15.2）
+    ["採点情報（rubric）", { ...base, questions: [choice({ rubric: { correct: ["a"] } })] }],
+    [
+      "段階が 3・5 以外",
+      { ...base, questions: [choice({ evaluation: { scale: 4, comment: true } })] },
+    ],
+    ["評価の設定の項目が足りない", { ...base, questions: [choice({ evaluation: { scale: 5 } })] }],
+    [
+      "評価の設定に未知の項目",
+      { ...base, questions: [choice({ evaluation: { scale: 5, comment: true, points: 1 } })] },
+    ],
     [
       "zip 以外の拡張子",
       {
@@ -93,6 +106,49 @@ describe("parseExamDefinition", () => {
     ],
   ])("%s はエラー", (_, input) => {
     expect(() => parseExamDefinition(input)).toThrow("課題定義が不正です");
+  });
+});
+
+describe("getExamVersion", () => {
+  it("Step 10 より前の版（rubric あり・評価の設定なし）は、rubric を除き、省略時の設定を入れて返す", async () => {
+    // publishExam のテストと DynamoDB のモックを分けるため、send だけを持つ偽物にする
+    const send = async () => ({
+      Item: {
+        definition: {
+          examId: "old",
+          title: "古い課題",
+          intro: "",
+          questions: [
+            {
+              qid: "q1",
+              type: "text",
+              body: "b",
+              maxLength: 10,
+              rubric: { body: "基準", points: 10 },
+            },
+            {
+              qid: "q2",
+              type: "text",
+              body: "b",
+              maxLength: 10,
+              evaluation: { scale: 3, comment: false },
+            },
+          ],
+        },
+      },
+    });
+    const ddb = { send } as unknown as DynamoDBDocumentClient;
+    const def = await getExamVersion({ ddb, tableName: "t" }, "old-version-test", 1);
+    expect(def?.questions[0]).toEqual({
+      qid: "q1",
+      type: "text",
+      body: "b",
+      maxLength: 10,
+      evaluation: { scale: 5, comment: true },
+    });
+    expect(def?.questions[1]?.evaluation).toEqual({ scale: 3, comment: false });
+    // 今の形にした定義は、公開の検証も通る
+    expect(() => parseExamDefinition(def)).not.toThrow();
   });
 });
 

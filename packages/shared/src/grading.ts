@@ -33,6 +33,8 @@ export interface GraderAssignmentSummary {
 
 export interface GraderGrade {
   items: Record<string, GradeItem>;
+  /** Step 10 より前の採点（点数で付けたもの。段階評価は無い。§15.9） */
+  legacy?: boolean;
   overallComment: string;
   /** 未保存なら 0 */
   version: number;
@@ -48,7 +50,7 @@ export interface GraderAttemptDetail {
   submittedAt?: string;
   assignmentStatus: AssignmentStatus;
   intro: string;
-  /** 採点基準（rubric）を含む */
+  /** 評価の設定を含む */
   questions: Question[];
   answers: Record<string, { content: AnswerContent; updatedAt: string }>;
   /** 自分の採点のみ（他の採点者の採点は返さない） */
@@ -64,4 +66,14 @@ export interface SaveGradeResponse {
 /** POST .../download-url のレスポンス */
 export interface DownloadUrlResponse {
   url: string;
+}
+
+/**
+ * 評価（level）の付いていない問題の qid（questions の順）。確定はすべての問題に評価があるときだけできる（§15.3）
+ */
+export function unevaluatedQuestions(
+  questions: readonly { qid: string }[],
+  items: Record<string, GradeItem>,
+): string[] {
+  return questions.filter((q) => items[q.qid]?.level === undefined).map((q) => q.qid);
 }

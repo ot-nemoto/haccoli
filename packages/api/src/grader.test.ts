@@ -26,7 +26,20 @@ const exam = {
   title: "課題",
   intro: "説明",
   questions: [
-    { qid: "q1", type: "text", body: "問1", maxLength: 100, rubric: { body: "基準", points: 10 } },
+    {
+      qid: "q1",
+      type: "text",
+      body: "問1",
+      maxLength: 100,
+      evaluation: { scale: 5, comment: true },
+    },
+    {
+      qid: "q2",
+      type: "text",
+      body: "問2",
+      maxLength: 100,
+      evaluation: { scale: 3, comment: false },
+    },
   ],
 };
 const attempt = {
@@ -86,7 +99,7 @@ beforeEach(() => {
 });
 
 describe("GET /attempts/:id", () => {
-  it("課題（rubric 含む）・回答・自分の採点を返し、候補者の email・sub は含めない", async () => {
+  it("課題（評価の設定を含む）・回答・自分の採点を返し、候補者の email・sub は含めない", async () => {
     setup([
       assigned,
       { SK: "ANS#q1", qid: "q1", content: { text: "回答" }, version: 1, updatedAt: NOW },
@@ -100,7 +113,10 @@ describe("GET /attempts/:id", () => {
       answers: { q1: { content: { text: "回答" } } },
       grade: { items: {}, overallComment: "", version: 0 },
     });
-    expect(JSON.stringify(body)).toContain("基準");
+    expect(body.questions).toMatchObject([
+      { qid: "q1", evaluation: { scale: 5, comment: true } },
+      { qid: "q2", evaluation: { scale: 3, comment: false } },
+    ]);
     expect(body).not.toHaveProperty("candidateSub");
     expect(JSON.stringify(body)).not.toContain('"cand"');
     expect(JSON.stringify(body)).not.toContain("cand@example.com");
@@ -117,7 +133,7 @@ describe("PUT /attempts/:id/grade", () => {
     setup([assigned]);
     ddbMock.on(TransactWriteCommand).resolves({});
     const res = await send("PUT", "/attempts/at1/grade", {
-      items: { q1: { score: 7, comment: "良い" } },
+      items: { q1: { level: 4, comment: "良い" }, q2: { level: 3 } },
       overallComment: "総評",
       version: 0,
     });
@@ -126,9 +142,13 @@ describe("PUT /attempts/:id/grade", () => {
   });
 
   it.each([
-    ["負の点数", { items: { q1: { score: -1 } }, version: 0 }],
-    ["配点超過", { items: { q1: { score: 11 } }, version: 0 }],
-    ["存在しない問題", { items: { zz: { score: 1 } }, version: 0 }],
+    ["評価が 0", { items: { q1: { level: 0 } }, version: 0 }],
+    ["評価が小数", { items: { q1: { level: 2.5 } }, version: 0 }],
+    ["段階を超える（3 段階で 4）", { items: { q2: { level: 4 } }, version: 0 }],
+    ["コメント欄の無い問題へのコメント", { items: { q2: { comment: "x" } }, version: 0 }],
+    // Step 10 より前の点数は受け付けない
+    ["点数", { items: { q1: { score: 1 } }, version: 0 }],
+    ["存在しない問題", { items: { zz: { level: 1 } }, version: 0 }],
     ["version なし", { items: {} }],
   ])("%s は 400", async (_, body) => {
     setup([assigned]);
@@ -141,7 +161,7 @@ describe("PUT /attempts/:id/grade", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       const res = await send("PUT", "/attempts/at1/grade", {
-        items: { q1: { score: -12345 } },
+        items: { q1: { level: -12345 } },
         version: 0,
       });
       expect(res.status).toBe(400);
@@ -149,7 +169,7 @@ describe("PUT /attempts/:id/grade", () => {
       const line = lines.find((l) => l.includes("client_error"));
       expect(JSON.parse(line ?? "{}")).toMatchObject({
         code: "VALIDATION",
-        detail: "items.q1.score",
+        detail: "items.q1.level",
       });
       expect(lines.join("\n")).not.toContain("-12345");
     } finally {

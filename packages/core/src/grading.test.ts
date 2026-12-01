@@ -44,8 +44,8 @@ const exam = parseExamDefinition({
   title: "課題",
   intro: "",
   questions: [
-    { qid: "q1", type: "text", body: "b", rubric: { body: "基準", points: 10 } },
-    { qid: "q2", type: "file", body: "b" },
+    { qid: "q1", type: "text", body: "b", evaluation: { scale: 5, comment: true } },
+    { qid: "q2", type: "file", body: "b", evaluation: { scale: 3, comment: false } },
   ],
 });
 const attempt: AttemptRecord = {
@@ -71,7 +71,7 @@ const assignment = (sub: string, status = "ASSIGNED") => ({
 const grade = (sub: string, version = 1) => ({
   SK: `GRADE#${sub}`,
   graderSub: sub,
-  items: { q1: { score: 8, comment: `${sub} のコメント` } },
+  items: { q1: { level: 4, comment: `${sub} のコメント` }, q2: { level: 2 } },
   overallComment: "",
   version,
   updatedAt: NOW,
@@ -370,7 +370,17 @@ describe("getGraderView", () => {
     const view = await getGraderView(deps, "at1", "g1");
     expect(view.grade?.graderSub).toBe("g1");
     expect(JSON.stringify(view)).not.toContain("g2 のコメント");
-    expect(view.exam.questions[0]?.rubric?.body).toBe("基準");
+    expect(view.exam.questions[0]?.evaluation).toEqual({ scale: 5, comment: true });
+  });
+
+  it("Step 10 より前の採点（点数）は、点数を読まずに古い採点として印を付ける", async () => {
+    withBundle({}, [
+      assignment("g1", "DONE"),
+      { ...grade("g1"), items: { q1: { score: 8, comment: "古い" } }, finalizedAt: NOW },
+    ]);
+    const view = await getGraderView(deps, "at1", "g1");
+    expect(view.grade).toMatchObject({ legacy: true, items: { q1: { comment: "古い" } } });
+    expect(JSON.stringify(view.grade)).not.toContain("score");
   });
 
   it.each([
@@ -386,15 +396,31 @@ describe("getGraderView", () => {
 });
 
 describe("validateGradeItems", () => {
-  it("存在しない問題・配点超過はエラー、空のコメントは落とす", () => {
-    expect(() => validateGradeItems(exam, { zz: { score: 1 } })).toThrow("存在しない");
-    expect(() => validateGradeItems(exam, { q1: { score: 11 } })).toThrow("配点");
-    expect(validateGradeItems(exam, { q1: { score: 10, comment: "" }, q2: { score: 99 } })).toEqual(
-      {
-        q1: { score: 10 },
-        q2: { score: 99 },
-      },
-    );
+  it("存在しない問題はエラー、空のコメントは落とす。段階の上限ちょうどは受け付ける", () => {
+    expect(() => validateGradeItems(exam, { zz: { level: 1 } })).toThrow("存在しない");
+    expect(validateGradeItems(exam, { q1: { level: 5, comment: "" }, q2: { level: 3 } })).toEqual({
+      q1: { level: 5 },
+      q2: { level: 3 },
+    });
+    // 評価の無い問題（コメントだけ・何も無し）も下書きとして保存できる
+    expect(validateGradeItems(exam, { q1: { comment: "途中" }, q2: {} })).toEqual({
+      q1: { comment: "途中" },
+      q2: {},
+    });
+  });
+
+  it.each([
+    ["0", { q1: { level: 0 } }, "q1 の評価は 1〜5"],
+    ["段階を超える（5 段階で 6）", { q1: { level: 6 } }, "q1 の評価は 1〜5"],
+    ["段階を超える（3 段階で 4）", { q2: { level: 4 } }, "q2 の評価は 1〜3"],
+    ["小数", { q1: { level: 2.5 } }, "q1 の評価は 1〜5"],
+    [
+      "コメント欄の無い問題へのコメント",
+      { q2: { level: 1, comment: "x" } },
+      "q2 にはコメント欄がありません",
+    ],
+  ])("%s は拒否する", (_, items, message) => {
+    expect(() => validateGradeItems(exam, items)).toThrow(message);
   });
 });
 
@@ -403,7 +429,7 @@ describe("saveGrade", () => {
     saveGrade(deps, {
       attemptId: "at1",
       graderSub: "g1",
-      items: { q1: { score: 5, comment: "良い" } },
+      items: { q1: { level: 5, comment: "良い" } },
       overallComment: "全体",
       version,
     });
@@ -416,7 +442,7 @@ describe("saveGrade", () => {
     expect(items?.[0]?.Update?.ConditionExpression).toBe("attribute_exists(PK) AND #s <> :done");
     expect(items?.[1]?.Put?.Item).toMatchObject({
       SK: "GRADE#g1",
-      items: { q1: { score: 5, comment: "良い" } },
+      items: { q1: { level: 5, comment: "良い" } },
       overallComment: "全体",
       version: 1,
     });
@@ -473,6 +499,29 @@ describe("finalizeGrade", () => {
     await expect(
       finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 }),
     ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("評価していない問題があれば、書き込まずに拒否する", async () => {
+    withBundle({ status: "GRADING" }, [
+      assignment("g1", "DRAFT"),
+      { ...grade("g1"), items: { q1: { level: 4, comment: "q2 は未評価" } } },
+    ]);
+    await expect(
+      finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 }),
+    ).rejects.toThrow("評価していない問題があります: q2");
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+
+  it("読み込んだ採点が画面で見ていた版と違えば、評価を確かめる前に VersionConflictError", async () => {
+    // 画面の版（1）より新しい版（2）が保存されていて、その版は未評価の問題がある
+    withBundle({ status: "GRADING" }, [
+      assignment("g1", "DRAFT"),
+      { ...grade("g1", 2), items: { q1: { level: 4 } } },
+    ]);
+    await expect(
+      finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 }),
+    ).rejects.toBeInstanceOf(VersionConflictError);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
   });
 
   it("全員が確定したら受験を GRADED にする", async () => {

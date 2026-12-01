@@ -85,10 +85,36 @@ test.describe
       // 提出ファイルは、画面の SHA-256 と一致する中身をダウンロードできる
       await expectSubmittedFile(page);
 
-      const scores = page.getByRole("spinbutton");
-      await expect(scores).toHaveCount(4);
-      for (const [i, score] of [40, 20, 30, 0].entries()) await scores.nth(i).fill(String(score));
+      // 問題ごとに段階評価を付ける（docs/design.md §15.3）。サンプルの課題は、問 1・4 が 5 段階・コメントあり、
+      // 問 2・3 が 3 段階・コメントなし（exams/sample-2026/exam.json）
+      const levels = (n: number) =>
+        page.getByRole("group", { name: new RegExp(`^問 ${n} の評価`) });
+      await expect(levels(1).getByRole("radio")).toHaveCount(5);
+      await expect(levels(2).getByRole("radio")).toHaveCount(3);
+      await expect(page.getByRole("textbox", { name: "問 2 のコメント" })).toHaveCount(0);
+      await expect(page.getByRole("spinbutton")).toHaveCount(0);
+
+      await levels(1).getByRole("radio", { name: "4" }).check();
+      await page
+        .getByRole("textbox", { name: "問 1 のコメント" })
+        .fill("E2E テストのコメントです。");
       await page.getByRole("textbox", { name: "総評" }).fill("E2E テストの総評です。");
+      // 評価していない問題があるうちは、確定できない
+      await page.getByRole("button", { name: "採点を確定する" }).click();
+      const confirm = page.getByRole("dialog", { name: "採点の確定" });
+      await expect(confirm).toContainText("評価していない問題があります: 問 2、問 3、問 4");
+      await expect(confirm.getByRole("button", { name: "確定する" })).toBeDisabled();
+      await confirm.getByRole("button", { name: "戻る" }).click();
+
+      for (const [n, level] of [
+        [2, 2],
+        [3, 3],
+        [4, 5],
+      ] as const) {
+        await levels(n)
+          .getByRole("radio", { name: String(level) })
+          .check();
+      }
 
       await page.getByRole("button", { name: "採点を確定する" }).click();
       await page
@@ -106,10 +132,15 @@ test.describe
       await using session = await open(browser, f, f.grader, `/grader/${f.attemptId}`);
       const { page } = session;
       await expect(page.getByText(/確定済み（/)).toBeVisible();
-      const scores = page.getByRole("spinbutton");
-      await expect(scores).toHaveCount(4);
-      for (const score of await scores.all()) await expect(score).not.toBeEditable();
-      await expect(scores.first()).toHaveValue("40");
+      const radios = page.getByRole("radio");
+      await expect(radios).toHaveCount(16);
+      for (const radio of await radios.all()) await expect(radio).toBeDisabled();
+      await expect(
+        page.getByRole("group", { name: /^問 1 の評価/ }).getByRole("radio", { name: "4" }),
+      ).toBeChecked();
+      const comment = page.getByRole("textbox", { name: "問 1 のコメント" });
+      await expect(comment).toHaveValue("E2E テストのコメントです。");
+      await expect(comment).not.toBeEditable();
       const overall = page.getByRole("textbox", { name: "総評" });
       await expect(overall).toHaveValue("E2E テストの総評です。");
       await expect(overall).not.toBeEditable();
@@ -132,10 +163,15 @@ test.describe
       const q1 = answers.getByRole("region", { name: "問 1", exact: true });
       await expect(q1).toContainText("E2E テストの回答です。");
       await expect(q1).toContainText(`${f.grader.user.name}（確定）`);
-      await expect(q1).toContainText("40 点");
-      const totals = page.getByRole("table", { name: "合計と総評" });
-      await expect(totals).toContainText("90");
-      await expect(totals).toContainText("E2E テストの総評です。");
+      await expect(q1).toContainText("5 段階・コメント欄あり");
+      await expect(q1).toContainText("4 / 5");
+      await expect(q1).toContainText("E2E テストのコメントです。");
+      await expect(answers.getByRole("region", { name: "問 2", exact: true })).toContainText(
+        "2 / 3",
+      );
+      const overall = page.getByRole("table", { name: "総評" });
+      await expect(overall).toContainText("E2E テストの総評です。");
+      await expect(page.getByRole("table", { name: "合計と総評" })).toHaveCount(0);
       await expectSubmittedFile(page);
     });
   });

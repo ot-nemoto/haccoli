@@ -6,6 +6,7 @@ import {
   GRADABLE_STATUSES,
   type GradeItem,
   type GraderAssignmentSummary,
+  unevaluatedQuestions,
 } from "@haccoli/shared";
 import {
   type AnswerRecord,
@@ -241,7 +242,10 @@ export async function getGraderView(
   };
 }
 
-/** 採点内容を検証する。存在しない問題・配点を超える点数は不可 */
+/**
+ * 評価を検証する（docs/design.md §15.3）。存在しない問題、その問題の段階（1〜scale）の範囲外の評価、
+ * コメント欄の無い問題へのコメントは不可
+ */
 export function validateGradeItems(
   exam: ExamDefinition,
   items: Record<string, GradeItem>,
@@ -250,12 +254,18 @@ export function validateGradeItems(
   for (const [qid, item] of Object.entries(items)) {
     const q = exam.questions.find((x) => x.qid === qid);
     if (!q) throw new ValidationError(`存在しない問題です: ${qid}`);
-    const points = q.rubric?.points;
-    if (item.score !== undefined && points !== undefined && item.score > points) {
-      throw new ValidationError(`${qid} の点数が配点（${points} 点）を超えています`);
+    const { scale, comment } = q.evaluation;
+    if (
+      item.level !== undefined &&
+      (!Number.isInteger(item.level) || item.level < 1 || item.level > scale)
+    ) {
+      throw new ValidationError(`${qid} の評価は 1〜${scale} で指定してください`);
+    }
+    if (item.comment && !comment) {
+      throw new ValidationError(`${qid} にはコメント欄がありません`);
     }
     const normalized: GradeItem = {};
-    if (item.score !== undefined) normalized.score = item.score;
+    if (item.level !== undefined) normalized.level = item.level;
     if (item.comment) normalized.comment = item.comment;
     result[qid] = normalized;
   }
@@ -352,6 +362,12 @@ export async function finalizeGrade(
   const view = await getGraderView(deps, input.attemptId, input.graderSub);
   if (view.assignment.status === "DONE") throw finalized();
   if (!view.grade) throw new ValidationError("採点を保存してから確定してください");
+  // 確かめるのは、確定する版の評価（画面で見ていた版と違えば、確定の条件でも失敗する）
+  if (view.grade.version !== input.version) throw new VersionConflictError();
+  const missing = unevaluatedQuestions(view.exam.questions, view.grade.items);
+  if (missing.length > 0) {
+    throw new ValidationError(`評価していない問題があります: ${missing.join(", ")}`);
+  }
   const now = nowOf(deps).toISOString();
   try {
     await deps.ddb.send(

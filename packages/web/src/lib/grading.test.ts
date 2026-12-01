@@ -1,22 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { scoreError } from "./grading.js";
+import { evaluationLabel, levelsOf } from "./grading.js";
 
-describe("scoreError", () => {
-  it("未入力・範囲内は undefined", () => {
-    expect(scoreError(undefined, 10)).toBeUndefined();
-    expect(scoreError(0, 10)).toBeUndefined();
-    expect(scoreError(10, 10)).toBeUndefined();
-    expect(scoreError(2.5, 10)).toBeUndefined();
-    expect(scoreError(100, undefined)).toBeUndefined();
+describe("段階評価の表示", () => {
+  it("評価の設定を、段階数とコメント欄の有無で示す", () => {
+    expect(evaluationLabel({ scale: 5, comment: true })).toBe("5 段階・コメント欄あり");
+    expect(evaluationLabel({ scale: 3, comment: false })).toBe("3 段階・コメント欄なし");
   });
 
-  it("負の数・非有限値はエラー", () => {
-    expect(scoreError(-1, 10)).toBe("0 以上の数値を入力してください");
-    expect(scoreError(Number.NaN, 10)).toBe("0 以上の数値を入力してください");
-  });
-
-  it("配点を超えるとエラー", () => {
-    expect(scoreError(11, 10)).toBe("10 点以下で入力してください");
-    expect(scoreError(1, 0)).toBe("0 点以下で入力してください");
+  it("評価の選択肢は 1〜段階数", () => {
+    expect(levelsOf({ scale: 3 })).toEqual([1, 2, 3]);
+    expect(levelsOf({ scale: 5 })).toEqual([1, 2, 3, 4, 5]);
   });
 });
