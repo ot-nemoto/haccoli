@@ -231,6 +231,26 @@ describe("saveExamDraft", () => {
   });
 });
 
+describe("saveExamDraft（評価の設定）", () => {
+  it("評価の設定の足りない項目は省略時の設定で補って保存し、直すべき点に数えない", async () => {
+    const examId = newId();
+    const res = await saveExamDraft(deps, {
+      examId,
+      definition: draftOf(examId, {
+        questions: [{ qid: "q1", type: "text", body: "問題文", evaluation: { scale: 3 } }],
+      }),
+      version: 0,
+      create: true,
+      editor,
+    });
+    expect(res.problems).toEqual([]);
+    expect(res.draft.definition.questions[0]?.evaluation).toEqual({ scale: 3, comment: true });
+    expect(table.get(`EXAM#${examId}|DRAFT`)).toMatchObject({
+      definition: { questions: [{ evaluation: { scale: 3, comment: true } }] },
+    });
+  });
+});
+
 describe("publishExamDraft", () => {
   async function created(over: Partial<ExamDraftDefinition> = {}) {
     const examId = newId();

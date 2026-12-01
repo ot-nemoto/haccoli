@@ -139,7 +139,8 @@ export async function saveExamDraft(
 ): Promise<{ draft: ExamDraftRecord; problems: string[] }> {
   const parsed = examDraftSchema.safeParse(input.definition);
   if (!parsed.success) throw new ValidationError("下書きの形が不正です");
-  const definition = parsed.data;
+  // 評価の設定の足りない項目は省略時の設定で補って保存する（読み出したときと、直すべき点の数え方をそろえる）
+  const definition = normalizeDefinition(parsed.data);
   if (definition.examId !== input.examId) {
     throw new ValidationError("課題 ID は変更できません");
   }

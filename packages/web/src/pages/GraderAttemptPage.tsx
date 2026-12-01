@@ -73,6 +73,8 @@ function GradingForm(props: {
   const [version, setVersion] = useState(detail.grade.version);
   const [savedAt, setSavedAt] = useState(detail.grade.updatedAt);
   const [finalizedAt, setFinalizedAt] = useState(detail.grade.finalizedAt);
+  // Step 10 より前に点数で付けた採点（§15.9）。保存すると段階評価の形になり、点数は引き継がない
+  const [legacy, setLegacy] = useState(Boolean(detail.grade.legacy));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -103,6 +105,7 @@ function GradingForm(props: {
         });
         latest.current.version = res.version;
         setVersion(res.version);
+        setLegacy(false);
         setSavedAt(res.updatedAt);
         // 保存中にさらに入力された場合は未保存のまま残す
         const stillDirty = latest.current.draft !== sent;
@@ -227,7 +230,15 @@ function GradingForm(props: {
         {!confirming && errorView}
       </div>
 
-      {detail.grade.legacy && <p className="notice">{LEGACY_GRADE}です。</p>}
+      {legacy &&
+        (finalizedAt ? (
+          <p className="notice">{LEGACY_GRADE}です。</p>
+        ) : (
+          <p className="notice">
+            Step 10
+            より前に点数で付けた下書きです。点数は引き継がれません。段階評価を付け直してください（保存すると点数は消えます）。
+          </p>
+        ))}
 
       {finalizedAt && (
         <p className="notice">
