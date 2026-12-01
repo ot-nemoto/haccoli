@@ -3,6 +3,7 @@ import {
   type DownloadUrlResponse,
   type GradeItem,
   type GraderAttemptDetail,
+  type OtherEvaluation,
   type SaveGradeResponse,
   unevaluatedQuestions,
 } from "@haccoli/shared";
@@ -80,7 +81,9 @@ function GradingForm(props: {
   const [error, setError] = useState<string>();
   const [conflict, setConflict] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
-  const readOnly = Boolean(finalizedAt) || detail.assignmentStatus === "DONE";
+  // 割り当てられていなければ見るだけ（評価できない。docs/design.md §15.4）
+  const assigned = detail.assignmentStatus !== undefined;
+  const readOnly = !assigned || Boolean(finalizedAt) || detail.assignmentStatus === "DONE";
   // 確定の処理中も編集させない（確定後に自動保存が走り、409 になるのを防ぐ）
   const locked = readOnly || finalizing;
 
@@ -205,30 +208,45 @@ function GradingForm(props: {
           {detail.candidateName} さん ／ {detail.examTitle}
         </h1>
         <div>
-          <span className={`badge badge-assign-${status.toLowerCase()}`}>
-            {ASSIGNMENT_STATUS_LABELS[status]}
-          </span>{" "}
+          {status ? (
+            <span className={`badge badge-assign-${status.toLowerCase()}`}>
+              {ASSIGNMENT_STATUS_LABELS[status]}
+            </span>
+          ) : (
+            <span className="badge">担当外（見るだけ）</span>
+          )}{" "}
           {detail.submittedAt && (
             <span className="deadline">提出 {formatJst(detail.submittedAt)}</span>
           )}{" "}
-          <span className="deadline">
-            評価 {evaluatedCount} / {detail.questions.length} 問
-          </span>{" "}
-          <span className="save-status">
-            {finalizedAt
-              ? `確定済み（${formatJst(finalizedAt)}）`
-              : saving
-                ? "保存中…"
-                : dirty
-                  ? "未保存の変更があります"
-                  : savedAt
-                    ? `下書き保存済み（${formatJstTime(savedAt)}）`
-                    : "未保存"}
-          </span>
+          {assigned && (
+            <>
+              <span className="deadline">
+                評価 {evaluatedCount} / {detail.questions.length} 問
+              </span>{" "}
+              <span className="save-status">
+                {finalizedAt
+                  ? `確定済み（${formatJst(finalizedAt)}）`
+                  : saving
+                    ? "保存中…"
+                    : dirty
+                      ? "未保存の変更があります"
+                      : savedAt
+                        ? `下書き保存済み（${formatJstTime(savedAt)}）`
+                        : "未保存"}
+              </span>
+            </>
+          )}
         </div>
         {/* 見出しは画面上部に固定されるため、どこまでスクロールしていてもエラーが見える */}
         {!confirming && errorView}
       </div>
+
+      {!assigned && (
+        <p className="notice">
+          この受験の担当ではないため、回答と、確定した評価を見るだけです。
+          <Link to="/grader?tab=all">すべての提出へ戻る</Link>
+        </p>
+      )}
 
       {legacy &&
         (finalizedAt ? (
@@ -273,52 +291,61 @@ function GradingForm(props: {
               />
             </div>
             <div className="grade-input">
-              <fieldset className="levels" disabled={locked}>
-                <legend>
-                  {label} の評価（{q.evaluation.scale} 段階。大きいほど良い）
-                </legend>
-                {levelsOf(q.evaluation).map((n) => (
-                  <label key={n} className="inline">
-                    <input
-                      type="radio"
-                      name={`level-${q.qid}`}
-                      value={n}
-                      checked={item.level === n}
-                      onChange={() => setItem(q.qid, { level: n })}
-                    />
-                    {n}
-                  </label>
-                ))}
-              </fieldset>
-              {q.evaluation.comment ? (
-                <label>
-                  {label} のコメント
-                  <textarea
-                    rows={4}
-                    value={item.comment ?? ""}
-                    readOnly={locked}
-                    onChange={(e) => setItem(q.qid, { comment: e.target.value })}
-                  />
-                </label>
-              ) : (
-                <p className="muted">{evaluationLabel(q.evaluation)}</p>
+              {assigned && (
+                <>
+                  <fieldset className="levels" disabled={locked}>
+                    <legend>
+                      {label} の評価（{q.evaluation.scale} 段階。大きいほど良い）
+                    </legend>
+                    {levelsOf(q.evaluation).map((n) => (
+                      <label key={n} className="inline">
+                        <input
+                          type="radio"
+                          name={`level-${q.qid}`}
+                          value={n}
+                          checked={item.level === n}
+                          onChange={() => setItem(q.qid, { level: n })}
+                        />
+                        {n}
+                      </label>
+                    ))}
+                  </fieldset>
+                  {q.evaluation.comment ? (
+                    <label>
+                      {label} のコメント
+                      <textarea
+                        rows={4}
+                        value={item.comment ?? ""}
+                        readOnly={locked}
+                        onChange={(e) => setItem(q.qid, { comment: e.target.value })}
+                      />
+                    </label>
+                  ) : (
+                    <p className="muted">{evaluationLabel(q.evaluation)}</p>
+                  )}
+                </>
               )}
+              <OthersForQuestion question={q} label={label} others={detail.others} />
             </div>
           </section>
         );
       })}
 
-      <section className="question">
-        <label>
-          総評
-          <textarea
-            rows={5}
-            value={draft.overallComment}
-            readOnly={locked}
-            onChange={(e) => update({ ...draft, overallComment: e.target.value })}
-          />
-        </label>
-      </section>
+      {assigned && (
+        <section className="question">
+          <label>
+            総評
+            <textarea
+              rows={5}
+              value={draft.overallComment}
+              readOnly={locked}
+              onChange={(e) => update({ ...draft, overallComment: e.target.value })}
+            />
+          </label>
+        </section>
+      )}
+
+      <OthersOverall others={detail.others} />
 
       {!readOnly && (
         <div className="actions">
@@ -376,5 +403,82 @@ function GradingForm(props: {
         </div>
       )}
     </div>
+  );
+}
+
+/** ほかの採点者の、この問題の評価（確定したものだけ。確定していない採点者は状態だけ。§15.4） */
+function OthersForQuestion(props: {
+  question: GraderAttemptDetail["questions"][number];
+  label: string;
+  others: OtherEvaluation[];
+}) {
+  const { question: q, others } = props;
+  return (
+    <section aria-label={`${props.label} のほかの採点者の評価`} className="others">
+      <h3>ほかの採点者の評価</h3>
+      {others.length === 0 ? (
+        <p className="muted">ほかの採点者はいません。</p>
+      ) : (
+        <dl className="detail">
+          {others.map((o, j) => {
+            const item = o.grade?.items[q.qid];
+            return (
+              <div
+                // biome-ignore lint/suspicious/noArrayIndexKey: 採点者の sub は返さない（氏名は重なりうる）。並びは変わらない
+                key={j}
+              >
+                <dt>{o.graderName}</dt>
+                <dd>
+                  {!o.grade ? (
+                    <span className="muted">{ASSIGNMENT_STATUS_LABELS[o.status]}（確定前）</span>
+                  ) : o.grade.legacy ? (
+                    LEGACY_GRADE
+                  ) : item?.level !== undefined ? (
+                    `${item.level} / ${q.evaluation.scale}`
+                  ) : (
+                    "未評価"
+                  )}
+                  {item?.comment && <span className="comment">：{item.comment}</span>}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/** ほかの採点者の総評（確定したものだけ） */
+function OthersOverall(props: { others: OtherEvaluation[] }) {
+  const finalized = props.others.filter((o) => o.grade);
+  if (finalized.length === 0) return null;
+  return (
+    <section aria-label="ほかの採点者の総評">
+      <h2>ほかの採点者の総評</h2>
+      <table className="list" aria-label="ほかの採点者の総評">
+        <thead>
+          <tr>
+            <th>採点者</th>
+            <th>総評</th>
+            <th>確定</th>
+          </tr>
+        </thead>
+        <tbody>
+          {finalized.map((o, j) => (
+            <tr
+              // biome-ignore lint/suspicious/noArrayIndexKey: 採点者の sub は返さない（氏名は重なりうる）。並びは変わらない
+              key={j}
+            >
+              <td>{o.graderName}</td>
+              <td className="wrap">
+                {o.grade?.overallComment || <span className="muted">なし</span>}
+              </td>
+              <td>{o.grade?.finalizedAt ? formatJst(o.grade.finalizedAt) : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }

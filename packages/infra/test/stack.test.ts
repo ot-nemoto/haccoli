@@ -221,7 +221,8 @@ describe("API", () => {
         Array.isArray(s.Action) ? s.Action : [s.Action],
       ),
     );
-    expect(actions.filter((a: string) => a.startsWith("dynamodb:")).sort()).toEqual([
+    // Query はテーブル・GSI1 と、GSI2（採点者の受験の一覧）の 2 つの文にある
+    expect([...new Set(actions.filter((a: string) => a.startsWith("dynamodb:")))].sort()).toEqual([
       "dynamodb:ConditionCheckItem",
       "dynamodb:GetItem",
       "dynamodb:PutItem",

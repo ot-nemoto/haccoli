@@ -122,9 +122,156 @@ describe("GET /attempts/:id", () => {
     expect(JSON.stringify(body)).not.toContain("cand@example.com");
   });
 
-  it("割り当てがなければ 404", async () => {
-    setup([]);
+  /** ほかの採点者（g2 は確定済み、g3 は下書き） */
+  const others = [
+    { SK: "ASSIGN#g2", graderSub: "g2", graderName: "確定 太郎", assignedAt: NOW, status: "DONE" },
+    {
+      SK: "ASSIGN#g3",
+      graderSub: "g3",
+      graderName: "下書き 花子",
+      assignedAt: NOW,
+      status: "DRAFT",
+    },
+    {
+      SK: "GRADE#g2",
+      graderSub: "g2",
+      items: { q1: { level: 5, comment: "確定のコメント" }, q2: { level: 2 } },
+      overallComment: "確定の総評",
+      version: 2,
+      updatedAt: NOW,
+      finalizedAt: NOW,
+    },
+    {
+      SK: "GRADE#g3",
+      graderSub: "g3",
+      items: { q1: { level: 1, comment: "下書きのコメント" } },
+      overallComment: "下書きの総評",
+      version: 1,
+      updatedAt: NOW,
+    },
+  ];
+
+  it("割り当てがなくても見られる。ほかの採点者は確定した評価だけを返し、下書きは状態だけ（docs/design.md §15.4）", async () => {
+    setup([{ ...attempt, status: "GRADING" }, ...others]);
+    const res = await call("/attempts/at1");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).not.toHaveProperty("assignmentStatus");
+    expect(body.grade).toEqual({ items: {}, overallComment: "", version: 0 });
+    expect(body.others).toEqual([
+      {
+        graderName: "確定 太郎",
+        status: "DONE",
+        grade: {
+          items: { q1: { level: 5, comment: "確定のコメント" }, q2: { level: 2 } },
+          overallComment: "確定の総評",
+          finalizedAt: NOW,
+        },
+      },
+      { graderName: "下書き 花子", status: "DRAFT" },
+    ]);
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("下書きのコメント");
+    expect(text).not.toContain("下書きの総評");
+    // 採点者の sub・候補者の sub は返さない
+    expect(text).not.toContain('"g2"');
+    expect(text).not.toContain('"cand"');
+  });
+
+  it("割り当てられた採点者も、自分の評価の状態を問わず、ほかの採点者の確定した評価を見られる", async () => {
+    setup([assigned, ...others]);
+    const body = (await (await call("/attempts/at1")).json()) as Record<string, unknown>;
+    expect(body.assignmentStatus).toBe("ASSIGNED");
+    expect(JSON.stringify(body.others)).toContain("確定のコメント");
+  });
+
+  it.each([
+    ["提出前", "IN_PROGRESS"],
+    ["取消", "CANCELED"],
+    ["期限切れ", "EXPIRED"],
+  ])("%sの受験は、割り当てがあっても 404", async (_, status) => {
+    ddbMock
+      .on(GetCommand, { Key: { PK: "USER#g1", SK: "PROFILE" } })
+      .resolves({ Item: { sub: "g1", name: "採点", role: "grader", disabled: false } })
+      .on(QueryCommand, { KeyConditionExpression: "PK = :pk" })
+      .resolves({ Items: [{ ...attempt, status }, assigned] });
     expect((await call("/attempts/at1")).status).toBe(404);
+  });
+});
+
+describe("GET /attempts（すべての提出）", () => {
+  const meta = (id: string, status: string) => ({
+    ...attempt,
+    PK: `ATTEMPT#${id}`,
+    attemptId: id,
+    status,
+    GSI2PK: `STATUS#${status}`,
+    GSI2SK: attempt.deadlineAt,
+    assignmentCount: 1,
+  });
+  function setupList() {
+    ddbMock
+      .on(GetCommand, { Key: { PK: "USER#g1", SK: "PROFILE" } })
+      .resolves({ Item: { sub: "g1", name: "採点", role: "grader", disabled: false } })
+      .on(QueryCommand, { IndexName: "GSI2" })
+      .callsFake((i) => {
+        const pk = String(i.ExpressionAttributeValues[":pk"]);
+        if (pk === "STATUS#SUBMITTED") return { Items: [meta("a1", "SUBMITTED")] };
+        if (pk === "STATUS#GRADED") return { Items: [meta("a2", "GRADED")] };
+        return { Items: [] };
+      })
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" } })
+      .resolves({})
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a2", SK: "ASSIGN#g1" } })
+      .resolves({
+        Item: {
+          graderSub: "g1",
+          attemptId: "a2",
+          status: "DONE",
+          assignedAt: NOW,
+          graderName: "採点",
+        },
+      });
+  }
+
+  it("提出済み・採点中・採点完了の受験を、自分の割り当ての状態を添えて返す。候補者の email・sub は返さない", async () => {
+    setupList();
+    const res = await call("/attempts");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      items: [
+        {
+          attemptId: "a1",
+          examTitle: "課題",
+          candidateName: "山田",
+          status: "SUBMITTED",
+          submittedAt: attempt.submittedAt,
+        },
+        {
+          attemptId: "a2",
+          examTitle: "課題",
+          candidateName: "山田",
+          status: "GRADED",
+          submittedAt: attempt.submittedAt,
+          assignmentStatus: "DONE",
+        },
+      ],
+    });
+    const pks = ddbMock
+      .commandCalls(QueryCommand)
+      .map((c) => c.args[0].input)
+      .filter((i) => i.IndexName === "GSI2")
+      .map((i) => i.ExpressionAttributeValues?.[":pk"]);
+    expect(pks).toEqual(["STATUS#SUBMITTED", "STATUS#GRADING", "STATUS#GRADED"]);
+  });
+
+  it("状態で絞り込める。提出前などの状態は 400", async () => {
+    setupList();
+    const res = await call("/attempts?status=GRADED");
+    expect(((await res.json()) as { items: unknown[] }).items).toHaveLength(1);
+    for (const status of ["IN_PROGRESS", "NOT_STARTED", "EXPIRED", "CANCELED", "x"]) {
+      expect((await call(`/attempts?status=${status}`)).status).toBe(400);
+    }
   });
 });
 
@@ -255,8 +402,18 @@ describe("POST /attempts/:id/grade/finalize", () => {
   });
 });
 
-describe("POST /attempts/:id/answers/:qid/download-url（割り当てなし）", () => {
-  it("割り当てられていない受験の提出ファイルは 404 で、URL を発行しない", async () => {
+describe("割り当てのない採点者", () => {
+  it("評価の保存・確定は 409 で、書き込まない", async () => {
+    setup([]);
+    const save = await send("PUT", "/attempts/at1/grade", { items: {}, version: 0 });
+    expect(save.status).toBe(409);
+    expect(await save.json()).toMatchObject({ error: { code: "INVALID_STATE" } });
+    const finalize = await send("POST", "/attempts/at1/grade/finalize", { version: 1 });
+    expect(finalize.status).toBe(409);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+
+  it("提出ファイルの URL を発行する（docs/design.md §15.4）", async () => {
     setup([
       {
         SK: "ANS#q1",
@@ -267,7 +424,7 @@ describe("POST /attempts/:id/answers/:qid/download-url（割り当てなし）",
       },
     ]);
     const res = await call("/attempts/at1/answers/q1/download-url", { method: "POST" });
-    expect(res.status).toBe(404);
-    expect(files.createDownloadUrl).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(files.createDownloadUrl).toHaveBeenCalledWith("attempts/at1/q1/u/a.zip", "a.zip");
   });
 });

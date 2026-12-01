@@ -4,6 +4,7 @@ import {
   ATTEMPT_STATUSES,
   type AttemptStatus,
   type ExamDefinition,
+  GRADABLE_STATUSES,
 } from "@haccoli/shared";
 import {
   type AttemptBundle,
@@ -101,16 +102,25 @@ function queryOf(
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** 受験の一覧のページ。status は表示上の状態。examId で絞り込める */
+/**
+ * 受験の一覧のページ。status は表示上の状態。examId で絞り込める。
+ * statuses を指定すると、その状態だけを順に読む（status より優先。ページをまたいで同じ値を渡す）
+ */
 export async function listAttemptPage(
   deps: DataDeps,
-  opts: { status?: AttemptStatus; examId?: string; limit?: number; cursor?: string },
+  opts: {
+    status?: AttemptStatus;
+    statuses?: readonly AttemptStatus[];
+    examId?: string;
+    limit?: number;
+    cursor?: string;
+  },
 ): Promise<Page<AttemptRecord>> {
   const cursor = opts.cursor ? decodeSourcesCursor(opts.cursor) : undefined;
   if (cursor && !ISO.test(cursor.t)) throw new ValidationError("ページの指定が不正です");
   // 1 ページ目の時刻で区切り続ける（ページの途中で期限を迎えた受験が、重複・欠落しないように）
   const at = cursor?.t ?? nowOf(deps).toISOString();
-  const statuses = opts.status ? [opts.status] : LIST_ORDER;
+  const statuses = opts.statuses ?? (opts.status ? [opts.status] : LIST_ORDER);
   const sources = statuses.flatMap(sourcesOf).map(
     (source): PageSource => ({
       fetch: (startKey) =>
@@ -133,6 +143,24 @@ export async function listAttemptPage(
   const now = new Date(at);
   const items = page.items.map(toAttempt).map((a) => ({ ...a, status: effectiveStatus(a, now) }));
   return { ...page, items: await withAssignmentCounts(deps, items) };
+}
+
+/**
+ * 採点者の一覧（docs/design.md §15.5）。提出済み・採点中・採点完了の受験だけを読む。
+ * status を指定しなければ 3 つの状態を順に読む
+ */
+export async function listGradableAttemptPage(
+  deps: DataDeps,
+  opts: { status?: AttemptStatus; limit?: number; cursor?: string },
+): Promise<Page<AttemptRecord>> {
+  if (opts.status && !GRADABLE_STATUSES.includes(opts.status)) {
+    throw new ValidationError("採点者が見られない状態です");
+  }
+  return listAttemptPage(deps, {
+    statuses: opts.status ? [opts.status] : GRADABLE_STATUSES,
+    ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+    ...(opts.cursor ? { cursor: opts.cursor } : {}),
+  });
 }
 
 /** 読み込み元のキーか（同じ状態の、期限の区切りの内側か）。外側のキーから Query すると DynamoDB が拒否する */

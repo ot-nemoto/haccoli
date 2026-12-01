@@ -17,6 +17,7 @@ import {
   finalizeGrade,
   getGraderView,
   listAssignmentsForGrader,
+  listAttemptsForGrader,
   saveGrade,
   validateGradeItems,
 } from "./grading.js";
@@ -365,12 +366,51 @@ describe("listAssignmentsForGrader", () => {
 });
 
 describe("getGraderView", () => {
-  it("自分の採点だけを含め、他の採点者の採点は含めない", async () => {
-    withBundle({}, [assignment("g1"), assignment("g2"), grade("g1"), grade("g2")]);
+  it("自分の評価と、ほかの採点者の確定した評価を返す。下書きの評価は返さず、状態だけ（docs/design.md §15.4）", async () => {
+    withBundle({ status: "GRADING" }, [
+      assignment("g1", "DRAFT"),
+      assignment("g2", "DONE"),
+      assignment("g3", "DRAFT"),
+      grade("g1"),
+      { ...grade("g2"), finalizedAt: NOW },
+      grade("g3"),
+    ]);
     const view = await getGraderView(deps, "at1", "g1");
     expect(view.grade?.graderSub).toBe("g1");
-    expect(JSON.stringify(view)).not.toContain("g2 のコメント");
     expect(view.exam.questions[0]?.evaluation).toEqual({ scale: 5, comment: true });
+    expect(view.others.map((o) => [o.graderSub, o.status, o.grade?.graderSub])).toEqual([
+      ["g2", "DONE", "g2"],
+      ["g3", "DRAFT", undefined],
+    ]);
+    expect(JSON.stringify(view)).not.toContain("g3 のコメント");
+  });
+
+  it("ほかの採点者は割り当てた順に並べる", async () => {
+    withBundle({ status: "GRADING" }, [
+      assignment("g1"),
+      // 読み込みは SK（sub）の順なので、g2 が先に来る。割り当てたのは g9 が先
+      { ...assignment("g2"), assignedAt: "2026-11-05T00:00:00.000Z" },
+      { ...assignment("g9"), assignedAt: "2026-11-04T00:00:00.000Z" },
+    ]);
+    const view = await getGraderView(deps, "at1", "g1");
+    expect(view.others.map((o) => o.graderSub)).toEqual(["g9", "g2"]);
+  });
+
+  it("割り当てが DONE でも、評価に確定の日時が無ければ見せない（確定は両方で確かめる）", async () => {
+    withBundle({ status: "GRADING" }, [assignment("g1"), assignment("g2", "DONE"), grade("g2")]);
+    const view = await getGraderView(deps, "at1", "g1");
+    expect(view.others).toEqual([{ graderSub: "g2", graderName: "採点者g2", status: "DONE" }]);
+  });
+
+  it("割り当てが無くても見られる（評価は無く、ほかの採点者の確定した評価だけ）", async () => {
+    withBundle({ status: "GRADING" }, [
+      assignment("g2", "DONE"),
+      { ...grade("g2"), finalizedAt: NOW },
+    ]);
+    const view = await getGraderView(deps, "at1", "g1");
+    expect(view.assignment).toBeUndefined();
+    expect(view.grade).toBeUndefined();
+    expect(view.others[0]?.grade?.items.q1).toEqual({ level: 4, comment: "g2 のコメント" });
   });
 
   it("Step 10 より前の採点（点数）は、点数を読まずに古い採点として印を付ける", async () => {
@@ -384,7 +424,6 @@ describe("getGraderView", () => {
   });
 
   it.each([
-    ["割り当てられていない", {}, [assignment("g2")]],
     ["提出前", { status: "IN_PROGRESS" as const }, [assignment("g1")]],
     // 割り当てがあっても、採点の対象でない受験は見せない
     ["取り消された", { status: "CANCELED" as const }, [assignment("g1")]],
@@ -392,6 +431,88 @@ describe("getGraderView", () => {
   ])("%s受験は NotFound", async (_, a, children) => {
     withBundle(a, children);
     await expect(getGraderView(deps, "at1", "g1")).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("割り当てのない採点者", () => {
+  it("評価の保存・確定は StateError で、書き込まない", async () => {
+    withBundle({}, [assignment("g2")]);
+    await expect(
+      saveGrade(deps, {
+        attemptId: "at1",
+        graderSub: "g1",
+        items: {},
+        overallComment: "",
+        version: 0,
+      }),
+    ).rejects.toThrow("割り当てられていない受験は評価できません");
+    await expect(
+      finalizeGrade(deps, { attemptId: "at1", graderSub: "g1", version: 1 }),
+    ).rejects.toBeInstanceOf(StateError);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+});
+
+describe("listAttemptsForGrader", () => {
+  const meta = (id: string, status: string) => ({
+    PK: `ATTEMPT#${id}`,
+    SK: "META",
+    ...attempt,
+    attemptId: id,
+    status,
+    GSI2PK: `STATUS#${status}`,
+    GSI2SK: attempt.deadlineAt,
+    assignmentCount: 1,
+  });
+
+  it("提出済み以降の受験に自分の割り当ての状態を添え、候補者の sub を含めない", async () => {
+    ddbMock
+      .on(QueryCommand, { IndexName: "GSI2" })
+      .callsFake((i) => ({
+        Items:
+          i.ExpressionAttributeValues[":pk"] === "STATUS#GRADING" ? [meta("a1", "GRADING")] : [],
+      }))
+      .on(GetCommand)
+      .resolves({})
+      .on(GetCommand, { Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" } })
+      .resolves({
+        Item: {
+          graderSub: "g1",
+          attemptId: "a1",
+          status: "DRAFT",
+          assignedAt: NOW,
+          graderName: "g1",
+        },
+      });
+    const page = await listAttemptsForGrader(deps, "g1", {});
+    // 自分の割り当ては、ページに出た受験の分だけ強い整合性で読む（索引を全件読まない）
+    expect(ddbMock.commandCalls(GetCommand)[0]?.args[0].input).toMatchObject({
+      Key: { PK: "ATTEMPT#a1", SK: "ASSIGN#g1" },
+      ConsistentRead: true,
+    });
+    expect(
+      ddbMock.commandCalls(QueryCommand).filter((c) => c.args[0].input.IndexName === "GSI1"),
+    ).toHaveLength(0);
+    expect(page.items).toEqual([
+      {
+        attemptId: "a1",
+        examTitle: "課題",
+        candidateName: "山田",
+        status: "GRADING",
+        submittedAt: attempt.submittedAt,
+        assignmentStatus: "DRAFT",
+      },
+    ]);
+    expect(JSON.stringify(page)).not.toContain('"cand"');
+  });
+
+  it("提出前・期限切れ・取消の状態は指定できない", async () => {
+    for (const status of ["NOT_STARTED", "IN_PROGRESS", "EXPIRED", "CANCELED"] as const) {
+      await expect(listAttemptsForGrader(deps, "g1", { status })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+    }
+    expect(ddbMock.commandCalls(QueryCommand)).toHaveLength(0);
   });
 });
 
@@ -619,7 +740,23 @@ describe("createGraderDownloadUrl", () => {
     expect(files.createDownloadUrl).toHaveBeenCalledWith("attempts/at1/q2/u/src.zip", "提出.zip");
   });
 
-  it("ファイルがない・割り当てがなければ NotFound", async () => {
+  it("割り当ての無い採点者にも URL を発行する（docs/design.md §15.4）", async () => {
+    withBundle({}, [
+      assignment("g2"),
+      {
+        SK: "ANS#q2",
+        qid: "q2",
+        content: { fileKey: "attempts/at1/q2/u/src.zip", fileName: "提出.zip" },
+        version: 1,
+        updatedAt: NOW,
+      },
+    ]);
+    await expect(
+      createGraderDownloadUrl(deps, { attemptId: "at1", graderSub: "g1", qid: "q2" }),
+    ).resolves.toContain("attempts/at1/q2/u/src.zip");
+  });
+
+  it("ファイルがなければ NotFound（割り当ての有無は問わない）", async () => {
     withBundle({}, [assignment("g1")]);
     await expect(
       createGraderDownloadUrl(deps, { attemptId: "at1", graderSub: "g1", qid: "q2" }),
