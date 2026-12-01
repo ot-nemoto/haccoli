@@ -8,6 +8,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { type Context, createContext } from "@haccoli/admin-cli/context";
 import {
+  addRole,
   assignGraders,
   cancelAttempt,
   effectiveStatus,
@@ -193,6 +194,22 @@ export async function prepareStaff(ctx: Context): Promise<StaffFixture> {
 }
 
 /**
+ * 割り当てのない採点者のセッション（docs/design.md §15.4 の確認用）。採点者は削除できず、新しく作ると dev に
+ * 残るため、常設の管理者（e2e-admin）にテストの間だけ採点者のロールを付ける（兼任できる。D10）。
+ * 外すのは tearDownStaff
+ */
+export async function prepareUnassignedGrader(ctx: Context): Promise<Actor> {
+  let user = await findUserByEmail(ctx.deps, ADMIN_EMAIL);
+  if (!user?.roles.includes("admin") || user.disabled) {
+    throw new Error(`${ADMIN_EMAIL} が有効な管理者ではありません`);
+  }
+  if (!user.roles.includes("grader")) {
+    user = await addRole(ctx.deps, { email: ADMIN_EMAIL, role: "grader" });
+  }
+  return { user, session: await sessionFor(ctx, user, "grader") };
+}
+
+/**
  * 管理画面のテストの後片付け。採点者のロールを grader だけに戻し（テストで admin を付与するため）、
  * 管理者・採点者のパスワードを使えなくする
  */
@@ -201,6 +218,11 @@ export async function tearDownStaff(ctx: Context): Promise<void> {
   const grader = await findUserByEmail(ctx.deps, GRADER_EMAIL);
   if (grader?.roles.includes("admin")) {
     await removeRole(ctx.deps, { email: GRADER_EMAIL, role: "admin" }).catch((e) => errors.push(e));
+  }
+  // 割り当てのない採点者として使った管理者から、採点者のロールを外す（prepareUnassignedGrader）
+  const admin = await findUserByEmail(ctx.deps, ADMIN_EMAIL);
+  if (admin?.roles.includes("grader")) {
+    await removeRole(ctx.deps, { email: ADMIN_EMAIL, role: "grader" }).catch((e) => errors.push(e));
   }
   for (const email of [ADMIN_EMAIL, GRADER_EMAIL]) {
     await lockOut(ctx, email).catch((e) => errors.push(e));
