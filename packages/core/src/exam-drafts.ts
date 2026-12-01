@@ -1,5 +1,6 @@
 import { GetCommand, QueryCommand, ScanCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
+  DEFAULT_EVALUATION,
   type ExamDefinition,
   type ExamDraftDefinition,
   normalizeDefinition,
@@ -154,7 +155,7 @@ export async function saveExamDraft(
   const parsed = examDraftSchema.safeParse(input.definition);
   if (!parsed.success) throw new ValidationError("下書きの形が不正です");
   // 評価の設定の足りない項目は省略時の設定で補って保存する（読み出したときと、直すべき点の数え方をそろえる）
-  const definition = normalizeDefinition(parsed.data);
+  const definition = normalizeDefinition(parsed.data, DEFAULT_EVALUATION);
   if (definition.examId !== input.examId) {
     throw new ValidationError("課題 ID は変更できません");
   }

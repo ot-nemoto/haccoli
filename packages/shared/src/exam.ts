@@ -24,20 +24,27 @@ export interface Evaluation {
   comment: boolean;
 }
 
-/** 評価の設定を省略したときの設定 */
-export const DEFAULT_EVALUATION: Readonly<Evaluation> = { scale: 5, comment: true };
+/** 評価の設定を省略したときの設定（画面で問題を追加したとき・exam.json で省略したとき。§15.2） */
+export const DEFAULT_EVALUATION: Readonly<Evaluation> = { scale: 3, comment: true };
+
+/**
+ * 評価の設定の無い、保存済みの古い版・下書き（Step 10 より前）を読むときの設定（§15.9）。
+ * 初期値を 3 段階に変えた（v1.3）後も、保存済みのデータの意味は変えない（付けた評価が段階の範囲を外れないように）
+ */
+export const LEGACY_EVALUATION: Readonly<Evaluation> = { scale: 5, comment: true };
 
 /**
  * 読み出した問題を今の形にする（§15.9）。Step 10 より前の版・下書きにある採点情報（rubric）を取り除き、
- * 評価の設定の無い問題（・足りない項目）には省略時の設定を入れる
+ * 評価の設定の無い問題（・足りない項目）には fallback（既定は古いデータの設定）を入れる
  */
 export function normalizeQuestion<Q extends { evaluation?: Partial<Evaluation> }>(
   q: Q,
+  fallback: Readonly<Evaluation> = LEGACY_EVALUATION,
 ): Omit<Q, "evaluation"> & { evaluation: Evaluation } {
   const { rubric: _rubric, ...rest } = q as Q & { rubric?: unknown };
   return {
     ...(rest as unknown as Omit<Q, "evaluation">),
-    evaluation: { ...DEFAULT_EVALUATION, ...q.evaluation },
+    evaluation: { ...fallback, ...q.evaluation },
   };
 }
 
@@ -58,13 +65,18 @@ type AnyQuestion = { qid: string; evaluation?: Partial<Evaluation> };
  */
 export function normalizeDefinition<D extends { sections: { questions: AnyQuestion[] }[] }>(
   definition: D,
+  /** 評価の設定の無い問題に入れる設定。保存済みのデータを読むときは古いデータの設定（既定） */
+  fallback: Readonly<Evaluation> = LEGACY_EVALUATION,
 ): D {
   const { questions: legacy, ...rest } = definition as D & { questions?: AnyQuestion[] };
   const stored = (rest as unknown as Partial<D>).sections;
   const sections = stored ?? (legacy ? [{ title: LEGACY_SECTION_TITLE, questions: legacy }] : []);
   return {
     ...(rest as unknown as D),
-    sections: sections.map((s) => ({ ...s, questions: s.questions.map(normalizeQuestion) })),
+    sections: sections.map((s) => ({
+      ...s,
+      questions: s.questions.map((q) => normalizeQuestion(q, fallback)),
+    })),
   };
 }
 

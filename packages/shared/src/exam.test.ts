@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_EVALUATION,
   normalizeDefinition,
   questionLabels,
   questionNumbers,
@@ -46,6 +47,19 @@ describe("セクションと番号（docs/design.md §16）", () => {
       ...q("a"),
       evaluation: { scale: 5, comment: true },
     });
+  });
+
+  it("保存済みの古いデータは 5 段階で補い（v1.3 で初期値を変えてもさかのぼらない）、指定すれば新しい初期値（3 段階）で補う", () => {
+    const old = {
+      examId: "ex",
+      title: "t",
+      intro: "",
+      sections: [{ title: "s", questions: [q("a")] }],
+    };
+    const ev = (d: typeof old) =>
+      (d.sections[0]?.questions[0] as { evaluation?: unknown } | undefined)?.evaluation;
+    expect(ev(normalizeDefinition(old))).toEqual({ scale: 5, comment: true });
+    expect(ev(normalizeDefinition(old, DEFAULT_EVALUATION))).toEqual({ scale: 3, comment: true });
   });
 
   it("今の形はそのまま（問題の評価の設定だけ補う）", () => {
