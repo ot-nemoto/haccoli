@@ -165,6 +165,11 @@ test.describe
       });
       await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
       await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
+      await expect(s.page.getByText("ログインの有効期限が切れました")).toBeVisible();
+      // 使えなくなったセッションは消す
+      await expect
+        .poll(() => s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY))
+        .toBeNull();
       // しばらく待っても、ログイン画面にとどまる
       await s.page.waitForTimeout(1_000);
       expect(new URL(s.page.url()).pathname).toBe("/login");

@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { ApiError } from "../api.js";
 import { useAuth, WrongRoleError } from "../auth/AuthContext.js";
@@ -9,7 +9,7 @@ import { isUsable } from "../auth/session.js";
 type Step = { kind: "email" } | { kind: "code"; email: string; session: string };
 
 export function LoginPage(props: { userRole: ScreenRole }) {
-  const { config, session, signIn } = useAuth();
+  const { config, session, signIn, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const state = location.state as { from?: unknown; reason?: string } | null;
@@ -21,6 +21,11 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  // 使えなくなったセッションは消す（タブに残さない）
+  useEffect(() => {
+    if (session && !isUsable(session)) void signOut();
+  }, [session, signOut]);
 
   // 使えないセッション（期限切れで更新もできない）では戻さず、ログインのフォームを出す。
   // 戻すと、画面のガードがまたここへ送り、リダイレクトが繰り返される（#94）

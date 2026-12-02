@@ -13,8 +13,15 @@ export function RequireRole(props: { userRole: ScreenRole; children: ReactNode }
   const location = useLocation();
   const routes = ROLE_ROUTES[props.userRole];
   if (!session || !isUsable(session) || session.role !== props.userRole) {
-    // ログイン後に元の画面へ戻れるよう遷移元を渡す
-    return <Navigate to={routes.login} replace state={{ from: location.pathname }} />;
+    // ログイン後に元の画面へ戻れるよう遷移元を渡す。使えなくなったセッションなら、期限切れを知らせる
+    const expired = session !== undefined && !isUsable(session);
+    return (
+      <Navigate
+        to={routes.login}
+        replace
+        state={{ from: location.pathname, ...(expired ? { reason: "expired" } : {}) }}
+      />
+    );
   }
   return <>{props.children}</>;
 }
