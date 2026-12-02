@@ -844,6 +844,7 @@ function Preview(props: { def: ExamDraftDefinition }) {
                     question={cq}
                     field={{ content: emptyContent(cq), version: 0, dirty: false, saving: false }}
                     readOnly
+                    asCandidatePreview
                     onChange={() => undefined}
                     onUpload={() => undefined}
                     onReload={() => undefined}

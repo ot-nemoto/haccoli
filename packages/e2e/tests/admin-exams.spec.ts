@@ -170,6 +170,11 @@ test.describe
       await expect(preview.locator("strong", { hasText: "アルゴリズム" })).toBeVisible();
       // 候補者と同じ回答欄（回答はできない）
       await expect(preview.getByRole("checkbox", { name: "PUT" })).toBeDisabled();
+      // 記述問題のタブも候補者と同じ「編集」（見る側の画面の「原文」ではない）。入力はできない
+      const q11 = preview.getByRole("region", { name: "1-1", exact: true });
+      await expect(q11.getByRole("button", { name: "編集", exact: true })).toBeVisible();
+      await expect(q11.getByRole("button", { name: "原文" })).toHaveCount(0);
+      await expect(q11.getByRole("textbox", { name: "1-1 の回答" })).not.toBeEditable();
       await expect(preview).toContainText("3 段階・コメント欄なし");
       await expect(preview).toContainText("5 段階・コメント欄あり");
       await expect(preview).not.toContainText("正解");
