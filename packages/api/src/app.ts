@@ -1,5 +1,6 @@
 import type { MeResponse } from "@haccoli/shared";
 import { requireRole } from "./auth.js";
+import { authRoutes } from "./auth-routes.js";
 import { createBaseApp } from "./base.js";
 import { candidateRoutes } from "./candidate.js";
 import type { ApiDeps } from "./deps.js";
@@ -12,6 +13,9 @@ import { graderRoutes } from "./grader.js";
  */
 export function createApp(deps: ApiDeps) {
   const app = createBaseApp(deps);
+
+  // ログイン・ログアウト（§17.2・§17.7）。Cookie のセッションを求めない
+  app.route("/auth", authRoutes(deps));
 
   app.get("/me", (c) => {
     const { sub, name, roles } = c.get("user");

@@ -9,16 +9,18 @@ import {
 } from "@haccoli/core";
 import type { ApiErrorBody } from "@haccoli/shared";
 import { Hono } from "hono";
-import { type AppEnv, authenticate } from "./auth.js";
-import type { ApiDeps } from "./deps.js";
+import { type AppEnv, authenticate, requireOrigin, requireRequestHeader } from "./auth.js";
+import type { BaseApiDeps } from "./deps.js";
 import { ApiError } from "./errors.js";
 
 /**
- * API の共通部分（ログ・エラーの変換・認証）。候補者・採点者の API（app.ts）と
+ * API の共通部分（ログ・エラーの変換・要求の出どころの確認・CSRF の対策・認証）。候補者・採点者の API（app.ts）と
  * 管理者 API（admin-app.ts）は別の Lambda で動くが、どちらもこの上に作る。
  * ログには個人情報・回答本文を出さない（§10）。
  */
-export function createBaseApp(deps: Pick<ApiDeps, "ddb" | "tableName">) {
+export function createBaseApp(
+  deps: Pick<BaseApiDeps, "ddb" | "tableName" | "sessions" | "originSecret">,
+) {
   const app = new Hono<AppEnv>().basePath("/api");
 
   app.use(async (c, next) => {
@@ -69,6 +71,9 @@ export function createBaseApp(deps: Pick<ApiDeps, "ddb" | "tableName">) {
     c.json<ApiErrorBody>({ error: { code: "NOT_FOUND", message: "見つかりません" } }, 404),
   );
 
+  // CloudFront を通った要求だけ（§17.4）→ 書き込みの独自のヘッダー（§17.6）→ Cookie のセッション（§17.5）
+  app.use(requireOrigin(deps.originSecret));
+  app.use(requireRequestHeader());
   app.use(authenticate(deps));
 
   return app;

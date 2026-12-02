@@ -1,13 +1,32 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
-import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
+import type { LoginService } from "./login.js";
+import { restartLogin, retryCode } from "./login.js";
+import {
+  type FakeSessions,
+  fakeLogin,
+  fakeSessions,
+  requestHeaders,
+  TEST_ORIGIN_SECRET,
+} from "./test-support.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "ap-northeast-1" }));
 const ddbMock = mockClient(ddb);
-const app = createApp({ ddb, tableName: "table" });
+
+let sessions: FakeSessions;
+let login: LoginService;
+const makeApp = () =>
+  createApp({
+    ddb,
+    tableName: "table",
+    sessions,
+    originSecret: TEST_ORIGIN_SECRET,
+    // テストごとに差し替えられるよう、呼ぶたびに今の login を使う
+    login: { start: (e) => login.start(e), verify: (i) => login.verify(i) },
+  });
 
 const candidate = {
   PK: "USER#sub-c",
@@ -21,33 +40,29 @@ const candidate = {
   createdAt: "2026-11-19T00:00:00.000Z",
 };
 
-/** API Gateway の JWT オーソライザーが付与するクレームを模したイベント */
-function eventWith(claims?: Record<string, unknown>) {
-  return {
-    requestContext: { authorizer: claims ? { jwt: { claims, scopes: [] } } : undefined },
-  } as unknown as APIGatewayProxyEventV2WithJWTAuthorizer;
+function call(path: string, sessionId?: string, init: RequestInit = {}) {
+  const method = init.method ?? "GET";
+  return makeApp().request(path, {
+    ...init,
+    headers: requestHeaders(sessionId, method, (init.headers ?? {}) as Record<string, string>),
+  });
 }
 
-const accessClaims = (overrides: Record<string, unknown> = {}) => ({
-  sub: "sub-c",
-  token_use: "access",
-  "cognito:groups": "[candidate]",
-  ...overrides,
+beforeEach(() => {
+  ddbMock.reset();
+  sessions = fakeSessions();
+  login = fakeLogin();
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
-const call = (path: string, claims?: Record<string, unknown>) =>
-  app.request(path, {}, { event: eventWith(claims) });
-
-describe("GET /api/me", () => {
+describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", () => {
   beforeEach(() => {
-    ddbMock.reset();
     ddbMock.on(GetCommand).resolves({ Item: candidate });
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   it("DynamoDB のプロフィールからロールと氏名を返す（email は返さない）", async () => {
-    const res = await call("/api/me", accessClaims());
+    const res = await call("/api/me", sessions.add("sub-c", ["candidate"]));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ sub: "sub-c", name: "山田 太郎", roles: ["candidate"] });
     expect(ddbMock.commandCalls(GetCommand)[0]?.args[0].input.Key).toEqual({
@@ -57,13 +72,15 @@ describe("GET /api/me", () => {
   });
 
   it("レスポンスは常に Cache-Control: no-store（エラー時も）", async () => {
-    expect((await call("/api/me", accessClaims())).headers.get("Cache-Control")).toBe("no-store");
+    const sid = sessions.add("sub-c", ["candidate"]);
+    expect((await call("/api/me", sid)).headers.get("Cache-Control")).toBe("no-store");
     expect((await call("/api/me")).headers.get("Cache-Control")).toBe("no-store");
   });
 
-  it("ログには実パスとルートを出し、email・氏名は出さない", async () => {
+  it("ログには実パスとルートを出し、email・氏名・セッション ID は出さない", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    await call("/api/grader/attempts/a-1", accessClaims());
+    const sid = sessions.add("sub-c", ["candidate"]);
+    await call("/api/grader/attempts/a-1", sid);
     const line = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
     expect(line).toMatchObject({
       path: "/api/grader/attempts/a-1",
@@ -72,88 +89,274 @@ describe("GET /api/me", () => {
       sub: "sub-c",
     });
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/cand@example\.com|山田/);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(sid);
   });
 
-  it("クレームがなければ 401", async () => {
-    const res = await call("/api/me");
+  it("Cookie が無い・セッションが無い（期限切れ・ログアウト済み）なら 401", async () => {
+    for (const sid of [undefined, "sid-unknown"]) {
+      const res = await call("/api/me", sid);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({
+        error: { code: "UNAUTHORIZED", message: "認証が必要です" },
+      });
+    }
+    expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
+  });
+
+  it("未登録・無効化された利用者は、セッションを消して 401（ACCOUNT_UNAVAILABLE）", async () => {
+    for (const item of [undefined, { ...candidate, disabled: true }]) {
+      ddbMock.on(GetCommand).resolves({ Item: item });
+      const sid = sessions.add("sub-c", ["candidate"]);
+      const res = await call("/api/me", sid);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({
+        error: {
+          code: "ACCOUNT_UNAVAILABLE",
+          message: "このアカウントは使えません。管理者に確認してください。",
+        },
+      });
+      expect(sessions.deleted).toContain(sid);
+      expect(await sessions.get(sid)).toBeUndefined();
+    }
+  });
+
+  it("ログイン時のグループと DynamoDB のロールが重ならなければ、セッションを消して 401", async () => {
+    const sid = sessions.add("sub-c", ["grader"]);
+    const res = await call("/api/me", sid);
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({
-      error: { code: "UNAUTHORIZED", message: "認証が必要です" },
-    });
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      "ACCOUNT_UNAVAILABLE",
+    );
+    expect(sessions.deleted).toEqual([sid]);
   });
 
-  it("ID トークンでの呼び出しは 401", async () => {
-    const res = await call("/api/me", accessClaims({ token_use: "id" }));
-    expect(res.status).toBe(401);
-  });
-
-  it("未登録ユーザーは 403", async () => {
-    ddbMock.on(GetCommand).resolves({});
-    expect((await call("/api/me", accessClaims())).status).toBe(403);
-  });
-
-  it("無効化されたユーザーは 403（トークンが有効期限内でも拒否）", async () => {
-    ddbMock.on(GetCommand).resolves({ Item: { ...candidate, disabled: true } });
-    expect((await call("/api/me", accessClaims())).status).toBe(403);
-  });
-
-  it("Cognito グループと DynamoDB のロールが一致しなければ 403", async () => {
-    const res = await call("/api/me", accessClaims({ "cognito:groups": "[grader]" }));
-    expect(res.status).toBe(403);
-  });
-
-  describe("複数ロール（§14.3）", () => {
+  describe("複数ロール（§14.3・§17.1）", () => {
     const staff = { ...candidate, role: undefined, roles: ["grader", "admin"] };
 
-    it("トークンのグループと roles の両方にあるロールだけを返す", async () => {
+    it("ログイン時のグループと roles の両方にあるロールだけを返す", async () => {
       ddbMock.on(GetCommand).resolves({ Item: staff });
-      const both = await call("/api/me", accessClaims({ "cognito:groups": "[grader admin]" }));
+      const both = await call("/api/me", sessions.add("sub-c", ["grader", "admin"]));
       expect(((await both.json()) as { roles: string[] }).roles).toEqual(["grader", "admin"]);
-      // 付与した直後（トークンにまだグループがない）は、そのロールを認めない
-      const before = await call("/api/me", accessClaims({ "cognito:groups": "[grader]" }));
+      // 付与した後、まだログインし直していない（セッションのグループに無い）ロールは認めない
+      const before = await call("/api/me", sessions.add("sub-c", ["grader"]));
       expect(((await before.json()) as { roles: string[] }).roles).toEqual(["grader"]);
     });
 
-    it("roles から外したロールは、トークンにグループが残っていても認めない", async () => {
+    it("roles から外したロールは、セッションのグループに残っていても認めない", async () => {
       ddbMock.on(GetCommand).resolves({ Item: { ...staff, roles: ["grader"] } });
-      const res = await call("/api/me", accessClaims({ "cognito:groups": "[admin]" }));
-      expect(res.status).toBe(403);
+      const res = await call("/api/me", sessions.add("sub-c", ["grader", "admin"]));
+      expect(((await res.json()) as { roles: string[] }).roles).toEqual(["grader"]);
     });
 
-    it("採点者を兼ねる管理者は /grader/* を通過する", async () => {
+    it("採点者を兼ねる管理者は、1 つのセッションで /grader/* を通過する", async () => {
       ddbMock.on(GetCommand).resolves({ Item: staff });
-      const claims = accessClaims({ "cognito:groups": "[grader admin]" });
-      expect((await call("/api/grader/nope", claims)).status).toBe(404);
-      expect((await call("/api/candidate/attempts", claims)).status).toBe(403);
+      const sid = sessions.add("sub-c", ["grader", "admin"]);
+      expect((await call("/api/grader/nope", sid)).status).toBe(404);
+      expect((await call("/api/candidate/attempts", sid)).status).toBe(403);
     });
   });
 
   it("想定外のエラーは詳細を隠して 500", async () => {
     ddbMock.on(GetCommand).rejects(new Error("secret detail"));
-    const res = await call("/api/me", accessClaims());
+    const res = await call("/api/me", sessions.add("sub-c", ["candidate"]));
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain("secret detail");
   });
 });
 
-describe("ロール別ルート", () => {
-  beforeEach(() => {
-    ddbMock.reset();
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
+describe("CloudFront を通った要求だけを受け付ける（§17.4）", () => {
+  it("秘密のヘッダーが無い・違えば、ログインの API も含めて 403", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: candidate });
+    const sid = sessions.add("sub-c", ["candidate"]);
+    for (const value of [undefined, "wrong", `${TEST_ORIGIN_SECRET}x`]) {
+      const headers = requestHeaders(sid, "POST");
+      if (value === undefined) delete headers["X-Haccoli-Origin"];
+      else headers["X-Haccoli-Origin"] = value;
+      const app = makeApp();
+      expect((await app.request("/api/me", { headers })).status).toBe(403);
+      const start = await app.request("/api/auth/start", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "a@example.com" }),
+      });
+      expect(start.status).toBe(403);
+    }
+    expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
+  });
+});
+
+describe("CSRF の対策（§17.6）", () => {
+  it("GET・HEAD 以外は、ログインの API も含めて独自のヘッダーが無ければ 403", async () => {
+    const start = vi.fn(async () => ({ challenge: "c" }));
+    login = fakeLogin({ start });
+    const sid = sessions.add("sub-c", ["candidate"]);
+    for (const path of ["/api/auth/start", "/api/auth/verify", "/api/auth/logout", "/api/me"]) {
+      const headers = requestHeaders(sid, "POST");
+      delete headers["X-Haccoli-Request"];
+      const res = await makeApp().request(path, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "a@example.com" }),
+      });
+      expect(res.status, path).toBe(403);
+    }
+    expect(start).not.toHaveBeenCalled();
+    expect(sessions.deleted).toEqual([]);
   });
 
+  it("値が 1 でなければ 403。GET は独自のヘッダーが無くても通る", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: candidate });
+    const sid = sessions.add("sub-c", ["candidate"]);
+    const headers = { ...requestHeaders(sid, "POST"), "X-Haccoli-Request": "true" };
+    expect((await makeApp().request("/api/auth/logout", { method: "POST", headers })).status).toBe(
+      403,
+    );
+    expect((await call("/api/me", sid)).status).toBe(200);
+  });
+});
+
+describe("ログインの API（§17.2）", () => {
+  const post = (path: string, body: unknown, sessionId?: string) =>
+    call(path, sessionId, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    });
+  const verifyBody = {
+    email: " Cand@Example.com ",
+    code: "123456",
+    challenge: "c-1",
+    screen: "candidate",
+  };
+
+  it("start はメールアドレスを小文字にして Cognito に渡し、確認に使う値だけを返す", async () => {
+    const start = vi.fn(async () => ({ challenge: "c-1" }));
+    login = fakeLogin({ start });
+    const res = await post("/api/auth/start", { email: " Cand@Example.COM " });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ challenge: "c-1" });
+    expect(start).toHaveBeenCalledWith("cand@example.com");
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+  });
+
+  it("start・verify は形の違う本文を 400 にする", async () => {
+    expect((await post("/api/auth/start", {})).status).toBe(400);
+    expect((await post("/api/auth/verify", { ...verifyBody, code: "12ab" })).status).toBe(400);
+    expect((await post("/api/auth/verify", { ...verifyBody, screen: "root" })).status).toBe(400);
+  });
+
+  it("verify が成功したら、セッションを作り、HttpOnly・Secure・SameSite=Strict の Cookie で返す", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: candidate });
+    const verify = vi.fn(async () => ({ sub: "sub-c", groups: ["candidate" as const] }));
+    login = fakeLogin({ verify });
+    const res = await post("/api/auth/verify", verifyBody);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ sub: "sub-c", name: "山田 太郎", roles: ["candidate"] });
+    expect(verify).toHaveBeenCalledWith({
+      email: "cand@example.com",
+      code: "123456",
+      challenge: "c-1",
+    });
+    expect(sessions.created).toEqual([
+      { id: expect.any(String), sub: "sub-c", groups: ["candidate"] },
+    ]);
+    const cookie = res.headers.get("Set-Cookie") ?? "";
+    const id = sessions.created[0]?.id;
+    expect(cookie).toBe(`__Host-haccoli_session=${id}; Path=/; HttpOnly; Secure; SameSite=Strict`);
+    // ブラウザを閉じたら消える（期限を付けない）
+    expect(cookie).not.toMatch(/Max-Age|Expires/i);
+  });
+
+  it("ログインし直したときは、前のセッションを消してから作る", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: candidate });
+    login = fakeLogin({ verify: async () => ({ sub: "sub-c", groups: ["candidate"] }) });
+    const old = sessions.add("sub-c", ["candidate"]);
+    const res = await post("/api/auth/verify", verifyBody, old);
+    expect(res.status).toBe(200);
+    expect(sessions.deleted).toEqual([old]);
+    expect(await sessions.get(old)).toBeUndefined();
+  });
+
+  it("採点者と管理者を兼ねる人は、どちらの画面から入っても両方のロールを持つ", async () => {
+    ddbMock
+      .on(GetCommand)
+      .resolves({ Item: { ...candidate, role: undefined, roles: ["grader", "admin"] } });
+    login = fakeLogin({ verify: async () => ({ sub: "sub-c", groups: ["grader", "admin"] }) });
+    const res = await post("/api/auth/verify", { ...verifyBody, screen: "grader" });
+    expect(((await res.json()) as { roles: string[] }).roles).toEqual(["grader", "admin"]);
+  });
+
+  it("ログインした画面のロールが無い・無効化・未登録なら 403 で、セッションを作らない", async () => {
+    login = fakeLogin({ verify: async () => ({ sub: "sub-c", groups: ["candidate"] }) });
+    const cases: [Record<string, unknown> | undefined, string][] = [
+      [candidate, "grader"],
+      [{ ...candidate, disabled: true }, "candidate"],
+      [undefined, "candidate"],
+    ];
+    for (const [item, screen] of cases) {
+      ddbMock.on(GetCommand).resolves({ Item: item });
+      const res = await post("/api/auth/verify", { ...verifyBody, screen });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: { code: "FORBIDDEN", message: "このアカウントではこの画面にログインできません。" },
+      });
+      expect(res.headers.get("Set-Cookie")).toBeNull();
+    }
+    // Cognito のグループに無いロールは、登録情報にあっても使えない（付与の途中）
+    ddbMock
+      .on(GetCommand)
+      .resolves({ Item: { ...candidate, role: undefined, roles: ["candidate"] } });
+    login = fakeLogin({ verify: async () => ({ sub: "sub-c", groups: [] }) });
+    expect((await post("/api/auth/verify", verifyBody)).status).toBe(403);
+    expect(sessions.created).toEqual([]);
+  });
+
+  it("パスコードの誤り・期限切れは、画面が扱えるコードで返す", async () => {
+    login = fakeLogin({
+      verify: async () => {
+        throw retryCode();
+      },
+    });
+    const retry = await post("/api/auth/verify", verifyBody);
+    expect(retry.status).toBe(400);
+    expect(((await retry.json()) as { error: { code: string } }).error.code).toBe("LOGIN_RETRY");
+    login = fakeLogin({
+      verify: async () => {
+        throw restartLogin();
+      },
+    });
+    const restart = await post("/api/auth/verify", verifyBody);
+    expect(((await restart.json()) as { error: { code: string } }).error.code).toBe(
+      "LOGIN_RESTART",
+    );
+  });
+
+  it("logout はセッションを消し、Cookie を消す。セッションが無くても成功する", async () => {
+    const sid = sessions.add("sub-c", ["candidate"]);
+    const res = await post("/api/auth/logout", {}, sid);
+    expect(res.status).toBe(204);
+    expect(sessions.deleted).toEqual([sid]);
+    expect(res.headers.get("Set-Cookie")).toMatch(
+      /^__Host-haccoli_session=; Max-Age=0; Path=\/; HttpOnly; Secure; SameSite=Strict/,
+    );
+    expect((await post("/api/auth/logout", {})).status).toBe(204);
+  });
+});
+
+describe("ロール別ルート", () => {
   it("候補者は /candidate/* を通過し（未実装ルートは 404）、/grader/* は 403", async () => {
     ddbMock.on(GetCommand).resolves({ Item: candidate });
-    expect((await call("/api/candidate/nope", accessClaims())).status).toBe(404);
-    expect((await call("/api/grader/assignments", accessClaims())).status).toBe(403);
+    const sid = sessions.add("sub-c", ["candidate"]);
+    expect((await call("/api/candidate/nope", sid)).status).toBe(404);
+    expect((await call("/api/grader/assignments", sid)).status).toBe(403);
   });
 
   it("採点者は /grader/* を通過し、/candidate/* は 403", async () => {
     ddbMock.on(GetCommand).resolves({
       Item: { ...candidate, sub: "sub-g", role: "grader" },
     });
-    const claims = accessClaims({ sub: "sub-g", "cognito:groups": "[grader]" });
-    expect((await call("/api/grader/nope", claims)).status).toBe(404);
-    expect((await call("/api/candidate/attempts", claims)).status).toBe(403);
+    const sid = sessions.add("sub-g", ["grader"]);
+    expect((await call("/api/grader/nope", sid)).status).toBe(404);
+    expect((await call("/api/candidate/attempts", sid)).status).toBe(403);
   });
 });

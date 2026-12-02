@@ -17,19 +17,22 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { FileStore } from "@haccoli/core";
-import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 import { handle } from "hono/aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { adminLambdaOptions, createAdminApp } from "./admin-app.js";
 import { createApp } from "./app.js";
+import { fakeLogin, fakeSessions, requestHeaders, TEST_ORIGIN_SECRET } from "./test-support.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "ap-northeast-1" }));
 const ddbMock = mockClient(ddb);
 const cognitoMock = mockClient(CognitoIdentityProviderClient);
+const sessions = fakeSessions();
 const deps = {
   ddb,
   tableName: "table",
+  sessions,
+  originSecret: TEST_ORIGIN_SECRET,
   auditTableName: "audit",
   cognito: new CognitoIdentityProviderClient({ region: "ap-northeast-1" }),
   userPoolId: "pool",
@@ -42,7 +45,13 @@ const deps = {
   } as unknown as FileStore,
 };
 const adminApp = createAdminApp(deps);
-const mainApp = createApp({ ddb, tableName: "table" });
+const mainApp = createApp({
+  ddb,
+  tableName: "table",
+  sessions,
+  originSecret: TEST_ORIGIN_SECRET,
+  login: fakeLogin(),
+});
 
 /**
  * 管理者 API のすべてのルート。ルートを足したら、ここにも足す（認可のテストが漏れないよう、
@@ -91,36 +100,26 @@ const profile = (sub: string, roles: string[], extra: Record<string, unknown> = 
 
 let users: Map<string, ReturnType<typeof profile>>;
 
-function eventWith(claims?: Record<string, unknown>) {
-  return {
-    requestContext: { authorizer: claims ? { jwt: { claims, scopes: [] } } : undefined },
-  } as unknown as APIGatewayProxyEventV2WithJWTAuthorizer;
-}
-
-const claimsOf = (sub: string, groups: string) => ({
-  sub,
-  token_use: "access",
-  "cognito:groups": groups,
-});
+/** ログイン時のグループを持つセッション（docs/design.md §17.3）の ID */
+const claimsOf = (sub: string, groups: string) => sessions.add(sub, groups);
 const ADMIN = claimsOf("sub-a", "[admin]");
 
 function call(
   app: typeof adminApp | typeof mainApp,
   method: string,
   path: string,
-  claims?: Record<string, unknown>,
+  sessionId?: string,
   body?: unknown,
 ) {
-  return app.request(
-    path,
-    {
+  return app.request(path, {
+    method,
+    headers: requestHeaders(
+      sessionId,
       method,
-      ...(body !== undefined
-        ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }
-        : {}),
-    },
-    { event: eventWith(claims) },
-  );
+      body !== undefined ? { "Content-Type": "application/json" } : {},
+    ),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
 }
 const admin = (method: string, path: string, body?: unknown) =>
   call(adminApp, method, path, ADMIN, body);
@@ -182,24 +181,31 @@ describe("管理者 API の認可（ルートごと）", () => {
   });
 
   describe.each(ADMIN_ROUTES)("$method $path", ({ method, path }) => {
-    const run = (claims?: Record<string, unknown>) =>
-      call(adminApp, method, concrete(path), claims, method === "GET" ? undefined : {});
+    const run = (sessionId?: string) =>
+      call(adminApp, method, concrete(path), sessionId, method === "GET" ? undefined : {});
 
     it("候補者・採点者は 403", async () => {
       expect((await run(claimsOf("sub-c", "[candidate]"))).status).toBe(403);
       expect((await run(claimsOf("sub-g", "[grader]"))).status).toBe(403);
     });
 
-    it("トークンのグループと DynamoDB の roles の片方にしか admin がなければ 403", async () => {
-      // 付与の途中（トークンにまだグループがない）
+    it("ログイン時のグループと DynamoDB の roles の片方にしか admin がなければ 403", async () => {
+      // 付与の途中（ログインし直していないので、セッションのグループにまだない）
       expect((await run(claimsOf("sub-b", "[grader]"))).status).toBe(403);
-      // admin を外した後（発行済みのトークンにグループが残っている）
+      // admin を外した後（セッションのグループに残っている）
       expect((await run(claimsOf("sub-g", "[grader admin]"))).status).toBe(403);
     });
 
-    it("無効化された管理者は 403、トークンがなければ 401", async () => {
+    it("無効化された管理者は、セッションを消して 401（ACCOUNT_UNAVAILABLE）。セッションがなければ 401", async () => {
       users.set("sub-a", profile("sub-a", ["admin"], { disabled: true }));
-      expect((await run(ADMIN)).status).toBe(403);
+      // ほかのテストが使う ADMIN のセッションを消さないよう、別のセッションで確かめる
+      const own = claimsOf("sub-a", "[admin]");
+      const res = await run(own);
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        "ACCOUNT_UNAVAILABLE",
+      );
+      expect(await sessions.get(own)).toBeUndefined();
       expect((await run()).status).toBe(401);
     });
 
@@ -1109,12 +1115,16 @@ describe("管理者 API の Lambda（hono/aws-lambda を通す）", () => {
       routeKey: "ANY /api/admin/{proxy+}",
       rawPath: path,
       rawQueryString: "",
-      headers: { host: "example.execute-api.ap-northeast-1.amazonaws.com" },
+      headers: {
+        host: "example.execute-api.ap-northeast-1.amazonaws.com",
+        ...Object.fromEntries(
+          Object.entries(requestHeaders(ADMIN)).map(([k, v]) => [k.toLowerCase(), v]),
+        ),
+      },
       isBase64Encoded: false,
       requestContext: {
         domainName: "example.execute-api.ap-northeast-1.amazonaws.com",
         http: { method: "GET", path, protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: "t" },
-        authorizer: { jwt: { claims: ADMIN, scopes: [] } },
         requestId: "r",
         routeKey: "ANY /api/admin/{proxy+}",
         stage: "$default",

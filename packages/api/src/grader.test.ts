@@ -5,10 +5,10 @@ import {
   QueryCommand,
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
+import { fakeLogin, fakeSessions, TEST_ORIGIN_SECRET, withSession } from "./test-support.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "ap-northeast-1" }));
 const ddbMock = mockClient(ddb);
@@ -19,7 +19,16 @@ const files = {
   delete: vi.fn(),
   createDownloadUrl: vi.fn(async () => "https://bucket.s3.amazonaws.com/signed"),
 };
-const app = createApp({ ddb, tableName: "t", now: () => new Date(NOW), files });
+const sessions = fakeSessions();
+const app = createApp({
+  ddb,
+  tableName: "t",
+  now: () => new Date(NOW),
+  files,
+  sessions,
+  originSecret: TEST_ORIGIN_SECRET,
+  login: fakeLogin(),
+});
 
 const exam = {
   examId: "ex",
@@ -76,15 +85,9 @@ const assigned = {
   assignedAt: NOW,
   status: "ASSIGNED",
 };
-const event = {
-  requestContext: {
-    authorizer: {
-      jwt: { claims: { sub: "g1", token_use: "access", "cognito:groups": "[grader]" } },
-    },
-  },
-} as unknown as APIGatewayProxyEventV2WithJWTAuthorizer;
+const sid = sessions.add("g1", ["grader"]);
 const call = (path: string, init: RequestInit = {}) =>
-  app.request(`/api/grader${path}`, init, { event });
+  app.request(`/api/grader${path}`, withSession(sid, init));
 const send = (method: string, path: string, body: unknown) =>
   call(path, {
     method,

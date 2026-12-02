@@ -1,18 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { ensureOwned, parseGroups } from "./auth.js";
+import { effectiveRoles, ensureOwned } from "./auth.js";
 import { ApiError } from "./errors.js";
 
-describe("parseGroups", () => {
-  it.each([
-    [["candidate"], ["candidate"]],
-    ["[candidate]", ["candidate"]],
-    ["[candidate grader]", ["candidate", "grader"]],
-    ["candidate,grader", ["candidate", "grader"]],
-    ["[]", []],
-    [undefined, []],
-    [123, []],
-  ])("%j → %j", (raw, expected) => {
-    expect(parseGroups(raw)).toEqual(expected);
+describe("effectiveRoles（§14.3）", () => {
+  const profile = (roles: ("candidate" | "grader" | "admin")[]) => ({
+    sub: "s",
+    email: "s@example.com",
+    name: "n",
+    roles,
+    disabled: false,
+    createdAt: "",
+  });
+
+  it("ログイン時のグループと登録情報の両方にあるロールだけ", () => {
+    expect(effectiveRoles(profile(["grader", "admin"]), ["grader", "admin"])).toEqual([
+      "grader",
+      "admin",
+    ]);
+    expect(effectiveRoles(profile(["grader", "admin"]), ["grader"])).toEqual(["grader"]);
+    expect(effectiveRoles(profile(["grader"]), ["grader", "admin"])).toEqual(["grader"]);
+    expect(effectiveRoles(profile(["candidate"]), [])).toEqual([]);
   });
 });
 

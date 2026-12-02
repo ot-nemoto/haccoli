@@ -305,3 +305,18 @@ export const adminExtendAttemptRequestSchema = z.object({ deadline: deadlineDate
 export const adminAssignRequestSchema = z
   .object({ graderEmails: z.array(z.string().trim().min(3).max(254)).min(1).max(20) })
   .strict();
+
+/** POST /api/auth/start（docs/design.md §17.2） */
+export const loginStartRequestSchema = z.object({ email: z.string().trim().min(3).max(254) });
+
+/** POST /api/auth/verify（docs/design.md §17.2） */
+export const loginVerifyRequestSchema = z.object({
+  email: z.string().trim().min(3).max(254),
+  code: z
+    .string()
+    .trim()
+    .regex(/^[0-9]{6,8}$/),
+  // Cognito の Session（数 KB）
+  challenge: z.string().min(1).max(8192),
+  screen: z.enum(ROLES),
+});
