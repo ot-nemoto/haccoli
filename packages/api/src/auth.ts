@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { getUserBySub, type UserProfile } from "@haccoli/core";
 import { REQUEST_HEADER, type Role, SESSION_COOKIE } from "@haccoli/shared";
 import type { Context, MiddlewareHandler } from "hono";
-import { getCookie } from "hono/cookie";
+import { deleteCookie, getCookie } from "hono/cookie";
 import type { BaseApiDeps } from "./deps.js";
 import { ApiError, forbidden, notFound, unauthorized } from "./errors.js";
 
@@ -23,6 +23,25 @@ export const ORIGIN_HEADER = "X-Haccoli-Origin";
 
 /** ログインの API。Cookie のセッションを求めない（§17.2） */
 export const AUTH_PATH_PREFIX = "/api/auth/";
+
+/** セッションの Cookie の属性（§17.4）。Max-Age・Expires を付けない（ブラウザを閉じたら消える） */
+export const SESSION_COOKIE_OPTIONS = {
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  sameSite: "Strict",
+} as const;
+
+/** 使えないセッションの Cookie を消す（ブラウザに残して送られ続けないように） */
+export const clearSessionCookie = (c: Context) =>
+  deleteCookie(c, SESSION_COOKIE, SESSION_COOKIE_OPTIONS);
+
+export const sessionExpired = () =>
+  new ApiError(
+    401,
+    "SESSION_EXPIRED",
+    "ログインの有効期限が切れました。再度ログインしてください。",
+  );
 
 export const accountUnavailable = () =>
   new ApiError(
@@ -72,9 +91,10 @@ export function effectiveRoles(profile: UserProfile, groups: readonly string[]):
 
 /**
  * 全 API 共通の認証（§17.5）。ログインの API（/api/auth/*）を除き、次を確かめる。
- * - Cookie のセッションがあり、期限（ログインから 8 時間）を過ぎていないこと。無ければ 401
+ * - Cookie のセッションがあること（Cookie が無ければ 401 UNAUTHORIZED）。セッションが無い・期限（ログインから
+ *   8 時間）を過ぎていれば、Cookie を消して 401（SESSION_EXPIRED。画面は期限切れを知らせる）
  * - DynamoDB に登録済みで無効化されていないこと、ログイン時のグループと roles の両方にあるロールを
- *   1 つ以上持つこと。そろわなければセッションを消して 401（ACCOUNT_UNAVAILABLE）。
+ *   1 つ以上持つこと。そろわなければセッションと Cookie を消して 401（ACCOUNT_UNAVAILABLE）。
  *   ロールの付与は次のログインから、削除・無効化は DynamoDB を変えた時点で有効になる
  */
 export function authenticate(
@@ -85,12 +105,16 @@ export function authenticate(
     const id = sessionIdOf(c);
     if (!id) throw unauthorized();
     const session = await deps.sessions.get(id);
-    if (!session) throw unauthorized();
+    if (!session) {
+      clearSessionCookie(c);
+      throw sessionExpired();
+    }
 
     const profile = await getUserBySub(deps, session.sub);
     const roles = profile && !profile.disabled ? effectiveRoles(profile, session.groups) : [];
     if (!profile || roles.length === 0) {
       await deps.sessions.delete(id);
+      clearSessionCookie(c);
       throw accountUnavailable();
     }
 

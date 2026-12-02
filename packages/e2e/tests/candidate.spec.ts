@@ -129,6 +129,17 @@ test.describe
       await using s = await open(browser, expired, "/exam");
       await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
       await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
+      // 開き直したときも、期限切れと、回答の一時保存を知らせる
+      await expect(s.page.getByText("ログインの有効期限が切れました")).toBeVisible();
+      await expect(
+        s.page.getByText("入力途中の回答はこのタブに一時保存されています"),
+      ).toBeVisible();
+      // 使えない Cookie は、サーバーが消す
+      await expect
+        .poll(async () =>
+          (await s.page.context().cookies()).filter((c) => c.name === SESSION_COOKIE),
+        )
+        .toEqual([]);
     });
 
     test("開いている間にセッションが使えなくなると、次の操作でログイン画面に移り、期限切れを知らせる（行き来を繰り返さない。#94）", async ({
@@ -164,6 +175,10 @@ test.describe
         s.page.getByText("このアカウントは使えません。管理者に確認してください。"),
       ).toBeVisible();
       expect(await sessionUsable(ctx, sid)).toBe(false);
+      // 使えない Cookie は、サーバーが消す
+      expect((await s.page.context().cookies()).filter((c) => c.name === SESSION_COOKIE)).toEqual(
+        [],
+      );
     });
 
     test("ログアウトすると、サーバーのセッションと Cookie を消し、同じ Cookie では API に通らない", async ({

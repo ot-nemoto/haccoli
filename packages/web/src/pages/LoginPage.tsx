@@ -73,7 +73,8 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   return (
     <main className="card">
       <h1>{routes.label} ログイン</h1>
-      {nav?.reason === "expired" && (
+      {(nav?.reason === "expired" ||
+        (state.status === "anonymous" && state.reason === "expired")) && (
         <p className="notice">
           ログインの有効期限が切れました。再度ログインしてください。
           {props.userRole === "candidate" && "入力途中の回答はこのタブに一時保存されています。"}

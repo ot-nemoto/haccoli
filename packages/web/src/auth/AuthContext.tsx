@@ -18,8 +18,11 @@ import { ApiError, getMe, logout } from "../api.js";
 export type AuthState =
   | { status: "loading" }
   | { status: "signedIn"; me: MeResponse }
-  /** unavailable：無効化された・ロールが外れた（ACCOUNT_UNAVAILABLE）。ログイン画面で知らせる */
-  | { status: "anonymous"; reason?: "unavailable" }
+  /**
+   * reason はログイン画面で知らせること。expired：ログインから 8 時間を過ぎた・ログアウト済み（SESSION_EXPIRED）。
+   * unavailable：無効化された・ロールが外れた（ACCOUNT_UNAVAILABLE）。Cookie が無かった（初めて開いた）ときは無し
+   */
+  | { status: "anonymous"; reason?: "expired" | "unavailable" }
   /** 通信の失敗などで、ログインしているかを確かめられなかった */
   | { status: "error"; message: string };
 
@@ -39,6 +42,13 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+/** 401 の理由（ログイン画面で知らせる。docs/design.md §17.8） */
+export function reasonOf(e: ApiError): "expired" | "unavailable" | undefined {
+  if (e.code === "ACCOUNT_UNAVAILABLE") return "unavailable";
+  if (e.code === "SESSION_EXPIRED") return "expired";
+  return undefined;
+}
+
 export function AuthProvider(props: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -53,11 +63,7 @@ export function AuthProvider(props: { children: ReactNode }) {
       .catch((e: unknown) => {
         if (!active) return;
         if (e instanceof ApiError && e.status === 401) {
-          setState(
-            e.code === "ACCOUNT_UNAVAILABLE"
-              ? { status: "anonymous", reason: "unavailable" }
-              : { status: "anonymous" },
-          );
+          setState({ status: "anonymous", reason: reasonOf(e) });
         } else setState({ status: "error", message: "ログインの状態を確かめられませんでした。" });
       });
     return () => {

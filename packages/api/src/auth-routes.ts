@@ -2,18 +2,16 @@ import { getUserBySub, normalizeEmail } from "@haccoli/core";
 import { type LoginStartResponse, type MeResponse, SESSION_COOKIE } from "@haccoli/shared";
 import { loginStartRequestSchema, loginVerifyRequestSchema } from "@haccoli/shared/schemas";
 import { Hono } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
-import { type AppEnv, effectiveRoles, sessionIdOf } from "./auth.js";
+import { setCookie } from "hono/cookie";
+import {
+  type AppEnv,
+  clearSessionCookie,
+  effectiveRoles,
+  SESSION_COOKIE_OPTIONS,
+  sessionIdOf,
+} from "./auth.js";
 import type { ApiDeps } from "./deps.js";
 import { ApiError, invalidRequest } from "./errors.js";
-
-const COOKIE_OPTIONS = {
-  path: "/",
-  secure: true,
-  httpOnly: true,
-  sameSite: "Strict",
-  // Max-Age・Expires を付けない（ブラウザを閉じたら消える。§17.4）
-} as const;
 
 const wrongScreen = () =>
   new ApiError(403, "FORBIDDEN", "このアカウントではこの画面にログインできません。");
@@ -52,14 +50,14 @@ export function authRoutes(deps: ApiDeps) {
     const previous = sessionIdOf(c);
     if (previous) await deps.sessions.delete(previous);
     const { id } = await deps.sessions.create({ sub, groups });
-    setCookie(c, SESSION_COOKIE, id, COOKIE_OPTIONS);
+    setCookie(c, SESSION_COOKIE, id, SESSION_COOKIE_OPTIONS);
     return c.json<MeResponse>({ sub, name: profile.name, roles });
   });
 
   app.post("/logout", async (c) => {
     const id = sessionIdOf(c);
     if (id) await deps.sessions.delete(id);
-    deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
+    clearSessionCookie(c);
     return c.body(null, 204);
   });
 

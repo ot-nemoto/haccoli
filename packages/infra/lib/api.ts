@@ -128,7 +128,7 @@ export class Api extends Construct {
     // 業務データ: 利用者の一覧（Scan）・登録（PutItem）・ロールと無効化の更新（UpdateItem）、
     // 最後の管理者の確認（ConditionCheckItem。トランザクション）、メールアドレスでの検索（GSI1）、
     // 状態ごとの受験の一覧・ダッシュボード（GSI2）。受験の発行・期限の変更・取消・割り当ても
-    // PutItem・UpdateItem（トランザクション）で行う。DeleteItem は与えない
+    // PutItem・UpdateItem（トランザクション）で行う。DeleteItem はセッション（SESSION#*）だけ（下）
     this.adminHandler.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [

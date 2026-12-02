@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, apiFetch } from "../api.js";
-import { useAuth } from "./AuthContext.js";
+import { reasonOf, useAuth } from "./AuthContext.js";
 import { ROLE_ROUTES, screenOfPath } from "./roles.js";
 
 /**
@@ -24,7 +24,8 @@ export function useApi() {
             replace: true,
             state: {
               from: location.pathname,
-              reason: e.code === "ACCOUNT_UNAVAILABLE" ? "unavailable" : "expired",
+              // 使っている途中の 401 は、Cookie が無くなった（別のタブでログアウトした）ときも期限切れとして知らせる
+              reason: reasonOf(e) ?? "expired",
             },
           });
         }

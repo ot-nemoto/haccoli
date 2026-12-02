@@ -73,7 +73,7 @@ export const logout = () => post<void>("/auth/logout", {});
 export function messageOf(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "NETWORK") return "通信に失敗しました。接続を確認して再度お試しください。";
-    if (e.code === "UNAUTHORIZED")
+    if (e.code === "UNAUTHORIZED" || e.code === "SESSION_EXPIRED")
       return "ログインの有効期限が切れました。再度ログインしてください。";
     if (e.status >= 500) return "エラーが発生しました。時間をおいて再度お試しください。";
     return e.message;

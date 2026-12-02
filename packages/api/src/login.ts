@@ -73,6 +73,18 @@ export function cognitoLogin(props: {
     props.verifier ??
     CognitoJwtVerifier.create({ userPoolId: props.userPoolId, tokenUse: "id", clientId });
 
+  /** リフレッシュトークンを失効させる（失敗してもログインは進める。期限は 8 時間） */
+  const revoke = async (token: string | undefined) => {
+    if (!token) return;
+    await cognito
+      .send(new RevokeTokenCommand({ ClientId: clientId, Token: token }))
+      .catch((e: unknown) =>
+        console.error(
+          JSON.stringify({ msg: "revoke_failed", name: (e as Error)?.name ?? "unknown" }),
+        ),
+      );
+  };
+
   const challengeOf = (res: RespondToAuthChallengeCommandOutput) =>
     res.ChallengeName === "EMAIL_OTP" && res.Session ? res.Session : undefined;
 
@@ -86,6 +98,12 @@ export function cognitoLogin(props: {
             AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" },
           }),
         );
+        // パスコードを経ずにトークンが返ることは想定しない（クライアントは USER_AUTH の EMAIL_OTP だけ）。
+        // 返ったときは、リフレッシュトークンを失効させてからやり直してもらう
+        if (first.AuthenticationResult) {
+          await revoke(first.AuthenticationResult.RefreshToken);
+          throw restartLogin();
+        }
         let challenge = challengeOf(first);
         // 優先のチャレンジが受け付けられず選択を求められたときは、EMAIL_OTP を選ぶ
         if (!challenge && first.ChallengeName === "SELECT_CHALLENGE") {
@@ -99,8 +117,13 @@ export function cognitoLogin(props: {
           );
           challenge = challengeOf(selected);
         }
-        if (!challenge)
-          throw new Error(`想定外の認証チャレンジ: ${first.ChallengeName ?? "(なし)"}`);
+        if (!challenge) {
+          // 想定外のチャレンジ。登録済みかどうかが応答で分からないよう、500 にせずやり直してもらう
+          console.error(
+            JSON.stringify({ msg: "unexpected_challenge", name: first.ChallengeName ?? "(none)" }),
+          );
+          throw restartLogin();
+        }
         return { challenge };
       } catch (e) {
         throw toLoginError(e);
@@ -122,7 +145,10 @@ export function cognitoLogin(props: {
         throw toLoginError(e);
       }
       const r = res.AuthenticationResult;
-      if (!r?.IdToken) throw restartLogin();
+      if (!r?.IdToken) {
+        await revoke(r?.RefreshToken);
+        throw restartLogin();
+      }
       try {
         // 署名・発行者・aud（クライアント ID）・token_use=id を確かめる（§17.2）
         const payload = await verifier.verify(r.IdToken);
@@ -130,16 +156,8 @@ export function cognitoLogin(props: {
         const groups = (Array.isArray(raw) ? raw : []).filter(isRole);
         return { sub: payload.sub, groups };
       } finally {
-        // トークンは以後使わない。リフレッシュトークンを失効させる（失敗してもログインは進める。期限は 8 時間）
-        if (r.RefreshToken) {
-          await cognito
-            .send(new RevokeTokenCommand({ ClientId: clientId, Token: r.RefreshToken }))
-            .catch((e: unknown) =>
-              console.error(
-                JSON.stringify({ msg: "revoke_failed", name: (e as Error)?.name ?? "unknown" }),
-              ),
-            );
-        }
+        // トークンは以後使わない。リフレッシュトークンを失効させる
+        await revoke(r.RefreshToken);
       }
     },
   };

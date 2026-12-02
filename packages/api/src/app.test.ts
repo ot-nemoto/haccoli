@@ -93,14 +93,26 @@ describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", (
     expect(JSON.stringify(log.mock.calls)).not.toContain(sid);
   });
 
-  it("Cookie が無い・セッションが無い（期限切れ・ログアウト済み）なら 401", async () => {
-    for (const sid of [undefined, "sid-unknown"]) {
-      const res = await call("/api/me", sid);
-      expect(res.status).toBe(401);
-      expect(await res.json()).toEqual({
-        error: { code: "UNAUTHORIZED", message: "認証が必要です" },
-      });
-    }
+  it("Cookie が無ければ 401（UNAUTHORIZED）", async () => {
+    const res = await call("/api/me");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({
+      error: { code: "UNAUTHORIZED", message: "認証が必要です" },
+    });
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+    expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
+  });
+
+  it("セッションが無い（期限切れ・ログアウト済み）なら、Cookie を消して 401（SESSION_EXPIRED）", async () => {
+    const res = await call("/api/me", "sid-unknown");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({
+      error: {
+        code: "SESSION_EXPIRED",
+        message: "ログインの有効期限が切れました。再度ログインしてください。",
+      },
+    });
+    expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-haccoli_session=; Max-Age=0; Path=\//);
     expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
   });
 
@@ -118,6 +130,8 @@ describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", (
       });
       expect(sessions.deleted).toContain(sid);
       expect(await sessions.get(sid)).toBeUndefined();
+      // 使えない Cookie をブラウザに残さない
+      expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-haccoli_session=; Max-Age=0; Path=\//);
     }
   });
 

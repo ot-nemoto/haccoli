@@ -62,6 +62,23 @@ describe("パスコードのログイン（docs/design.md §17.2）", () => {
     });
   });
 
+  it("パスコードを経ずにトークンが返ったら、リフレッシュトークンを失効させてやり直してもらう", async () => {
+    cognitoMock.on(InitiateAuthCommand).resolves({
+      AuthenticationResult: { IdToken: "i", AccessToken: "a", RefreshToken: "r-0" },
+    });
+    cognitoMock.on(RevokeTokenCommand).resolves({});
+    expect(await codeOf(login.start("a@example.com"))).toBe("400 LOGIN_RESTART");
+    expect(cognitoMock.commandCalls(RevokeTokenCommand)[0]?.args[0].input).toEqual({
+      ClientId: "client",
+      Token: "r-0",
+    });
+  });
+
+  it("想定外のチャレンジは 500 にせず、やり直してもらう（登録済みかどうかを応答で分からせない）", async () => {
+    cognitoMock.on(InitiateAuthCommand).resolves({ ChallengeName: "PASSWORD", Session: "s" });
+    expect(await codeOf(login.start("a@example.com"))).toBe("400 LOGIN_RESTART");
+  });
+
   it("start の試行の上限は 429", async () => {
     cognitoMock.on(InitiateAuthCommand).rejects(cognitoError("LimitExceededException"));
     expect(await codeOf(login.start("a@example.com"))).toBe("429 TOO_MANY_REQUESTS");
