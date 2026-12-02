@@ -150,6 +150,32 @@ test.describe
       await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
     });
 
+    test("画面を開いたまま 8 時間を過ぎてから画面を移ると、ログイン画面にとどまる（リダイレクトを繰り返さない。#94）", async ({
+      browser,
+    }) => {
+      await using s = await open(browser, f.candidate.session, "/exam");
+      await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      // 画面の時計だけを 8 時間すすめる（セッションはメモリに残ったまま、更新もできない）
+      await s.page.clock.install();
+      await s.page.clock.setSystemTime(Date.now() + 8 * 60 * 60 * 1000 + 60_000);
+      // API を呼ばずに画面を移る（画面の中のリンクと同じく、読み込み直さない）
+      await s.page.evaluate(() => {
+        history.pushState({}, "", "/exam");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
+      await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
+      await expect(s.page.getByText("ログインの有効期限が切れました")).toBeVisible();
+      // 使えなくなったセッションは消す
+      await expect
+        .poll(() => s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY))
+        .toBeNull();
+      // しばらく待っても、ログイン画面にとどまる
+      await s.page.waitForTimeout(1_000);
+      expect(new URL(s.page.url()).pathname).toBe("/login");
+      await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
+    });
+
     // リフレッシュトークンを失効させるので、このセッションを使うテストの最後に置く
     test("ログアウトすると、セッションを消してログイン画面に戻る", async ({ browser }) => {
       await using s = await open(browser, f.candidate.session, "/exam");

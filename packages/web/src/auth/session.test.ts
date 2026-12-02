@@ -4,6 +4,7 @@ import {
   clearSession,
   createSession,
   isExpired,
+  isUsable,
   loadSession,
   needsRefresh,
   SESSION_MAX_MS,
@@ -97,6 +98,20 @@ describe("トークンの更新（docs/design.md §4.2）", () => {
     // リフレッシュトークン・ログインした時刻の無いセッションは更新しない
     expect(canRefresh({ ...s, tokens: { ...tokens, refreshToken: undefined } }, 0)).toBe(false);
     expect(canRefresh({ ...s, loginAt: undefined }, 0)).toBe(false);
+  });
+
+  it("使えるのは、アクセストークンが有効か、更新できるセッション（ガードとログイン画面で同じ判定。#94）", () => {
+    const s = createSession(tokens, me, "admin", 0);
+    // アクセストークンが有効
+    expect(isUsable(s, 0)).toBe(true);
+    // アクセストークンは切れたが、8 時間以内なら更新できる
+    expect(isUsable(s, 3_540_000)).toBe(true);
+    expect(isUsable(s, SESSION_MAX_MS - 1)).toBe(true);
+    // 8 時間を過ぎた・更新できない形は使えない
+    expect(isUsable(s, SESSION_MAX_MS)).toBe(false);
+    expect(isUsable({ ...s, loginAt: undefined }, 3_540_000)).toBe(false);
+    // 更新できない形でも、アクセストークンが有効なうちは使える
+    expect(isUsable({ ...s, loginAt: undefined }, 0)).toBe(true);
   });
 
   it("更新したトークンでは、期限を延ばし、リフレッシュトークン・ログインした時刻は引き継ぐ", () => {
