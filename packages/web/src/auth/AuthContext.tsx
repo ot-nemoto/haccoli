@@ -18,7 +18,8 @@ import { ApiError, getMe, logout } from "../api.js";
 export type AuthState =
   | { status: "loading" }
   | { status: "signedIn"; me: MeResponse }
-  | { status: "anonymous" }
+  /** unavailable：無効化された・ロールが外れた（ACCOUNT_UNAVAILABLE）。ログイン画面で知らせる */
+  | { status: "anonymous"; reason?: "unavailable" }
   /** 通信の失敗などで、ログインしているかを確かめられなかった */
   | { status: "error"; message: string };
 
@@ -51,8 +52,13 @@ export function AuthProvider(props: { children: ReactNode }) {
       .then((me) => active && setState({ status: "signedIn", me }))
       .catch((e: unknown) => {
         if (!active) return;
-        if (e instanceof ApiError && e.status === 401) setState({ status: "anonymous" });
-        else setState({ status: "error", message: "ログインの状態を確かめられませんでした。" });
+        if (e instanceof ApiError && e.status === 401) {
+          setState(
+            e.code === "ACCOUNT_UNAVAILABLE"
+              ? { status: "anonymous", reason: "unavailable" }
+              : { status: "anonymous" },
+          );
+        } else setState({ status: "error", message: "ログインの状態を確かめられませんでした。" });
       });
     return () => {
       active = false;

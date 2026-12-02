@@ -79,7 +79,8 @@ export function LoginPage(props: { userRole: ScreenRole }) {
           {props.userRole === "candidate" && "入力途中の回答はこのタブに一時保存されています。"}
         </p>
       )}
-      {nav?.reason === "unavailable" && (
+      {(nav?.reason === "unavailable" ||
+        (state.status === "anonymous" && state.reason === "unavailable")) && (
         <p className="notice">このアカウントは使えません。管理者に確認してください。</p>
       )}
       {me && (
