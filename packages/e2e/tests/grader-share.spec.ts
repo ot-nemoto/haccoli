@@ -98,6 +98,18 @@ test.describe
       );
     });
 
+    test("採点者と管理者を兼ねる人は、1 回のログインで両方の画面を使える（docs/design.md §17.1）", async ({
+      browser,
+    }) => {
+      await using s = await openPage(browser, f.webUrl, viewer.session, "/admin");
+      await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      expect(new URL(s.page.url()).pathname).toBe("/admin");
+      // 同じブラウザで採点の画面へ。ログインし直さない
+      await s.page.goto("/grader");
+      await expect(s.page.getByRole("heading", { name: "採点", exact: true })).toBeVisible();
+      expect(new URL(s.page.url()).pathname).toBe("/grader");
+    });
+
     test("見るだけの受験は、担当のタブには出ない", async ({ browser }) => {
       await using s = await openPage(browser, f.webUrl, viewer.session, "/grader");
       const mine = s.page.getByRole("region", { name: "担当" });

@@ -32,21 +32,18 @@ test.describe
     });
 
     test("管理者でない人は管理画面に入れない", async ({ browser }) => {
-      // 採点者の画面のセッションでは、管理画面のログインに戻される
-      {
-        await using s = await openPage(browser, f.webUrl, f.grader.session, "/admin/users");
-        await expect(s.page).toHaveURL(/\/admin\/login$/);
-        await expect(s.page.getByRole("heading", { name: "管理 ログイン" })).toBeVisible();
-      }
-      // 画面のロールを書き換えても、API が拒否する（トークンのグループと登録情報で判定する）
-      const forged = JSON.parse(f.grader.session);
-      forged.role = "admin";
-      forged.user.roles = ["grader", "admin"];
-      {
-        await using s = await openPage(browser, f.webUrl, JSON.stringify(forged), "/admin/users");
-        await expect(s.page.getByRole("alert")).toHaveText("この操作は許可されていません");
-        await expect(s.page.getByRole("table")).toHaveCount(0);
-      }
+      // 採点者だけの人は、管理画面のログインに戻され、このアカウントでは使えないと出る
+      await using s = await openPage(browser, f.webUrl, f.grader.session, "/admin/users");
+      await expect(s.page).toHaveURL(/\/admin\/login$/);
+      await expect(s.page.getByRole("heading", { name: "管理 ログイン" })).toBeVisible();
+      await expect(
+        s.page.getByText(`${f.grader.user.name} さんのアカウントでは、管理の画面を使えません。`),
+      ).toBeVisible();
+      // 画面を経ずに API を呼んでも、サーバーが拒否する（ログイン時のグループと登録情報で判定する）
+      const status = await s.page.evaluate(() =>
+        fetch("/api/admin/users", { credentials: "same-origin" }).then((r) => r.status),
+      );
+      expect(status).toBe(403);
     });
 
     test("自分自身は無効化できず、自分の管理者のロールは外せない", async ({ browser }) => {

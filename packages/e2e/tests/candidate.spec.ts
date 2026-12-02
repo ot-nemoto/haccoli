@@ -3,11 +3,15 @@ import { cancelAttempt, issueAttempt, jstDate } from "@haccoli/core";
 import { type Browser, expect, test } from "@playwright/test";
 import {
   attemptStatus,
+  deleteSession,
   EXAM_ID,
+  expiredSessionFor,
   type Fixture,
   openPage,
   prepare,
-  SESSION_KEY,
+  SESSION_COOKIE,
+  sessionFor,
+  sessionUsable,
   settleAll,
   setUp,
   tearDown,
@@ -108,60 +112,34 @@ test.describe
       }
     });
 
-    /** セッションの期限・ログインした時刻を書き換える（トークンはそのまま） */
-    const aged = (session: string, over: { expiresAt: number; loginAt: number }) =>
-      JSON.stringify({ ...JSON.parse(session), ...over });
-
-    test("アクセストークンの期限が切れていても、ログインから 8 時間以内なら自動で更新し、ログイン画面に移らない（docs/design.md §4.2）", async ({
+    test("新しいタブで開いても、ログインしたまま開ける（docs/design.md §17.1）", async ({
       browser,
     }) => {
-      const session = aged(f.candidate.session, {
-        expiresAt: Date.now() - 60_000,
-        loginAt: Date.now() - 2 * 60 * 60 * 1000,
-      });
-      // 画面を開くと、一覧の API を呼ぶ前にリフレッシュトークンで更新する
-      await using s = await open(browser, session, "/exam");
-      await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
-      // 課題が 1 件なら課題の画面へ移るため、ログイン画面でないことだけを確かめる
-      expect(new URL(s.page.url()).pathname).not.toBe("/login");
-      // 更新したトークン（別のアクセストークン）と、延びた期限を保存している
-      await expect
-        .poll(async () => {
-          const saved = await s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
-          const parsed = JSON.parse(saved ?? "{}") as {
-            expiresAt?: number;
-            tokens?: { accessToken?: string };
-          };
-          return (
-            parsed.expiresAt !== undefined &&
-            parsed.expiresAt > Date.now() &&
-            parsed.tokens?.accessToken !== JSON.parse(session).tokens.accessToken
-          );
-        })
-        .toBe(true);
-    });
-
-    test("ログインから 8 時間を過ぎていたら、ログイン画面に移る", async ({ browser }) => {
-      const session = aged(f.candidate.session, {
-        expiresAt: Date.now() - 60_000,
-        loginAt: Date.now() - 8 * 60 * 60 * 1000 - 60_000,
-      });
-      await using s = await open(browser, session, "/exam");
-      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
-    });
-
-    test("画面を開いたまま 8 時間を過ぎてから画面を移ると、ログイン画面にとどまる（リダイレクトを繰り返さない。#94）", async ({
-      browser,
-    }) => {
-      // 受験の画面を開き、一覧（/exam）へ移る。開いている画面と違う画面へ移らないと、画面のガードを通らない。
-      // 一覧から開くと、受験の数（前のテストの結果）によって受験の画面へ移るかどうかが変わるため、受験の画面から始める
       await using s = await open(browser, f.candidate.session, `/exam/${f.attemptId}`);
       await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
-      expect(new URL(s.page.url()).pathname).toBe(`/exam/${f.attemptId}`);
-      // 画面の時計だけを 8 時間すすめる（セッションはメモリに残ったまま、更新もできない）
-      await s.page.clock.install();
-      await s.page.clock.setSystemTime(Date.now() + 8 * 60 * 60 * 1000 + 60_000);
-      // API を呼ばずに画面を移る（画面の中のリンクと同じく、読み込み直さない）
+      // 同じブラウザの別のタブ（Cookie を共有する）。sessionStorage は引き継がれない
+      const tab = await s.page.context().newPage();
+      await tab.goto("/exam");
+      await expect(tab.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      expect(new URL(tab.url()).pathname).not.toBe("/login");
+    });
+
+    test("ログインから 8 時間を過ぎたセッションでは、ログイン画面に移る", async ({ browser }) => {
+      const expired = await expiredSessionFor(ctx, f.candidate.user);
+      await using s = await open(browser, expired, "/exam");
+      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
+      await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
+    });
+
+    test("開いている間にセッションが使えなくなると、次の操作でログイン画面に移り、期限切れを知らせる（行き来を繰り返さない。#94）", async ({
+      browser,
+    }) => {
+      const sid = await sessionFor(ctx, f.candidate.user);
+      await using s = await open(browser, sid, `/exam/${f.attemptId}`);
+      await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      // ログインから 8 時間を過ぎた・ほかの画面でログアウトしたのと同じく、サーバーのセッションを消す
+      await deleteSession(ctx, sid);
+      // 読み込み直さずに一覧へ移る（一覧の API が 401 になる）
       await s.page.evaluate(() => {
         history.pushState({}, "", "/exam");
         dispatchEvent(new PopStateEvent("popstate"));
@@ -169,31 +147,41 @@ test.describe
       await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
       await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
       await expect(s.page.getByText("ログインの有効期限が切れました")).toBeVisible();
-      // 使えなくなったセッションは消す
-      await expect
-        .poll(() => s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY))
-        .toBeNull();
       // しばらく待っても、ログイン画面にとどまる
       await s.page.waitForTimeout(1_000);
       expect(new URL(s.page.url()).pathname).toBe("/login");
       await expect(s.page.getByLabel("メールアドレス")).toBeVisible();
     });
 
-    // リフレッシュトークンを失効させるので、このセッションを使うテストの最後に置く
-    test("ログアウトすると、セッションを消してログイン画面に戻る", async ({ browser }) => {
-      await using s = await open(browser, f.candidate.session, "/exam");
-      // リフレッシュトークンの失効も送る（失敗しても画面は進むので、要求そのものを確かめる）
-      const revoke = s.page.waitForRequest(
-        (r) => r.headers()["x-amz-target"] === "AWSCognitoIdentityProviderService.RevokeToken",
-        { timeout: 10_000 },
-      );
-      await s.page.getByRole("button", { name: "ログアウト" }).click();
-      const request = await revoke;
-      expect(request.postDataJSON()).toHaveProperty("Token", expect.any(String));
-      expect((await request.response())?.status()).toBe(200);
+    test("使えないアカウント（ロールが外れた）のセッションは、サーバーが消し、ログイン画面で知らせる", async ({
+      browser,
+    }) => {
+      // ログイン時のグループに、登録情報のロール（候補者）が無いセッション
+      const sid = await sessionFor(ctx, f.candidate.user, { groups: ["grader"] });
+      await using s = await open(browser, sid, "/exam");
       await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
-      // 画面を読み込み直すと、テストの仕組み（openPage）がセッションを入れ直すため、読み込み直さずに確かめる
-      expect(await s.page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY)).toBeNull();
+      await expect(
+        s.page.getByText("このアカウントは使えません。管理者に確認してください。"),
+      ).toBeVisible();
+      expect(await sessionUsable(ctx, sid)).toBe(false);
+    });
+
+    test("ログアウトすると、サーバーのセッションと Cookie を消し、同じ Cookie では API に通らない", async ({
+      browser,
+    }) => {
+      const sid = await sessionFor(ctx, f.candidate.user);
+      await using s = await open(browser, sid, "/exam");
+      await s.page.getByRole("button", { name: "ログアウト" }).click();
+      await expect.poll(() => new URL(s.page.url()).pathname).toBe("/login");
       await expect(s.page.getByRole("button", { name: "ログアウト" })).toHaveCount(0);
+      expect(await sessionUsable(ctx, sid)).toBe(false);
+      expect((await s.page.context().cookies()).filter((c) => c.name === SESSION_COOKIE)).toEqual(
+        [],
+      );
+      // 控えておいた Cookie の値でも、もう API に通らない
+      const res = await fetch(new URL("/api/me", f.webUrl), {
+        headers: { Cookie: `${SESSION_COOKIE}=${sid}` },
+      });
+      expect(res.status).toBe(401);
     });
   });
