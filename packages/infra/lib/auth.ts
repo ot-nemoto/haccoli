@@ -60,8 +60,8 @@ export class Auth extends Construct {
       enableTokenRevocation: true,
       accessTokenValidity: Duration.minutes(60),
       idTokenValidity: Duration.minutes(60),
-      // ログインから 8 時間まで、画面がアクセストークンを更新する（操作中の延長）。8 時間を過ぎたら、
-      // またはブラウザ（タブ）を閉じたら、OTP で再ログイン（docs/design.md §4.2）
+      // トークンは API の Lambda がログインの本人確認にだけ使い、リフレッシュトークンはすぐに失効させる。
+      // ログインの上限（8 時間）はセッションで守る（docs/design.md §17.9）
       refreshTokenValidity: Duration.hours(8),
       readAttributes: new cognito.ClientAttributes().withStandardAttributes({
         email: true,

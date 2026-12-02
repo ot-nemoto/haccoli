@@ -1,6 +1,5 @@
 import {
   aws_apigatewayv2 as apigw,
-  aws_apigatewayv2_authorizers as authorizers,
   type aws_cognito as cognito,
   Duration,
   type aws_dynamodb as dynamodb,
@@ -9,6 +8,7 @@ import {
   type aws_lambda_nodejs as nodejs,
   Stack,
   aws_scheduler as scheduler,
+  type aws_secretsmanager as secretsmanager,
   aws_scheduler_targets as targets,
 } from "aws-cdk-lib";
 import { Construct } from "constructs";
@@ -24,7 +24,20 @@ export interface ApiProps {
   auditTable: dynamodb.ITableV2;
   /** 提出ファイルのバケット名（CloudFront との循環参照を避けるため名前で受け取る） */
   submissionsBucketName: string;
+  /** CloudFront がオリジンへの要求に付ける秘密のヘッダーの値（docs/design.md §17.4） */
+  originSecret: secretsmanager.ISecret;
 }
+
+/** CloudFront がオリジンへの要求に付ける秘密のヘッダー（packages/api/src/auth.ts と合わせる） */
+export const ORIGIN_HEADER = "X-Haccoli-Origin";
+
+/**
+ * ログインのセッション（SESSION#…。docs/design.md §17.3）だけを消せる条件。
+ * API の Lambda には業務データの削除を許さないため、パーティションキーの形で絞る
+ */
+export const SESSION_KEYS_ONLY = {
+  "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["SESSION#*"] },
+};
 
 /**
  * API Gateway HTTP API + Lambda（Hono）。docs/design.md §3 / §7
@@ -40,11 +53,18 @@ export class Api extends Construct {
   constructor(scope: Construct, id: string, props: ApiProps) {
     super(scope, id);
 
+    // 秘密のヘッダーの値。テンプレートには Secrets Manager の動的参照だけが載る
+    const originSecret = props.originSecret.secretValue.unsafeUnwrap();
+
     this.handler = apiFunction(this, "Handler", {
       entry: "lambda.ts",
       environment: {
         TABLE_NAME: props.table.tableName,
         SUBMISSIONS_BUCKET: props.submissionsBucketName,
+        ORIGIN_SECRET: originSecret,
+        // パスコードのログイン（§17.2）。InitiateAuth などは公開クライアントの API のため IAM の権限は要らない
+        USER_POOL_ID: props.userPool.userPoolId,
+        USER_POOL_CLIENT_ID: props.webClient.userPoolClientId,
       },
       // 提出ファイル（最大 20MB）の SHA-256 計算のため、CPU・ネットワーク帯域に余裕を持たせる
       memorySize: 1024,
@@ -52,7 +72,7 @@ export class Api extends Construct {
       timeout: Duration.seconds(25),
     });
     // 最小権限: 使う操作だけを付与し、機能追加に合わせて増やす。
-    // Scan・DeleteItem・BatchGet は付与しない（API から全件を読めないようにする）。
+    // Scan・BatchGet は付与しない（API から全件を読めないようにする）。DeleteItem はセッションだけ（下）。
     // Cognito のユーザー管理・監査ログのテーブルの権限も与えない（管理者 API の Lambda だけが持つ）
     this.handler.addToRolePolicy(
       new iam.PolicyStatement({
@@ -64,6 +84,14 @@ export class Api extends Construct {
           "dynamodb:ConditionCheckItem",
         ],
         resources: [props.table.tableArn, `${props.table.tableArn}/index/GSI1`],
+      }),
+    );
+    // ログアウト・ログインし直し・無効化で、セッションを消す（§17.3）。業務データは消せない
+    this.handler.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["dynamodb:DeleteItem"],
+        resources: [props.table.tableArn],
+        conditions: SESSION_KEYS_ONLY,
       }),
     );
     // 採点者の受験の一覧（状態ごとの受験。docs/design.md §15.6）。GSI2 は読むだけ
@@ -92,6 +120,7 @@ export class Api extends Construct {
         AUDIT_TABLE_NAME: props.auditTable.tableName,
         USER_POOL_ID: props.userPool.userPoolId,
         SUBMISSIONS_BUCKET: props.submissionsBucketName,
+        ORIGIN_SECRET: originSecret,
       },
       memorySize: 512,
       timeout: Duration.seconds(25),
@@ -99,7 +128,7 @@ export class Api extends Construct {
     // 業務データ: 利用者の一覧（Scan）・登録（PutItem）・ロールと無効化の更新（UpdateItem）、
     // 最後の管理者の確認（ConditionCheckItem。トランザクション）、メールアドレスでの検索（GSI1）、
     // 状態ごとの受験の一覧・ダッシュボード（GSI2）。受験の発行・期限の変更・取消・割り当ても
-    // PutItem・UpdateItem（トランザクション）で行う。DeleteItem は与えない
+    // PutItem・UpdateItem（トランザクション）で行う。DeleteItem はセッション（SESSION#*）だけ（下）
     this.adminHandler.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
@@ -115,6 +144,14 @@ export class Api extends Construct {
           `${props.table.tableArn}/index/GSI1`,
           `${props.table.tableArn}/index/GSI2`,
         ],
+      }),
+    );
+    // 無効化・ロールが外れた利用者のセッションを消す（§17.5）。業務データは消せない
+    this.adminHandler.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["dynamodb:DeleteItem"],
+        resources: [props.table.tableArn],
+        conditions: SESSION_KEYS_ONLY,
       }),
     );
     // 提出ファイル: ダウンロード用の署名付き URL の発行（GetObject）のみ。アップロード・削除はさせない
@@ -168,12 +205,8 @@ export class Api extends Construct {
       target: new targets.LambdaInvoke(expire, { retryAttempts: 2 }),
     });
 
-    // 署名・有効期限・client_id（アクセストークン）/ aud（ID トークン）を検証する。
-    // トークン種別（アクセストークンのみ許可）は Lambda 側で確認する
-    const authorizer = new authorizers.HttpUserPoolAuthorizer("Authorizer", props.userPool, {
-      userPoolClients: [props.webClient],
-    });
-
+    // オーソライザーは付けない。Lambda が、CloudFront の秘密のヘッダーと Cookie のセッションを確かめる
+    // （docs/design.md §17.4・§17.5）。ログインの API（/api/auth/*）は Cookie なしで通す
     this.httpApi = new apigw.HttpApi(this, "HttpApi", {
       apiName: "haccoli",
       description: "haccoli API (called via CloudFront /api/*)",
@@ -182,14 +215,12 @@ export class Api extends Construct {
       path: "/api/{proxy+}",
       methods: [apigw.HttpMethod.ANY],
       integration: new integrations.HttpLambdaIntegration("Lambda", this.handler),
-      authorizer,
     });
     // より具体的なルートが優先されるため、/api/admin/* だけが管理者 API の Lambda に来る
     this.httpApi.addRoutes({
       path: "/api/admin/{proxy+}",
       methods: [apigw.HttpMethod.ANY],
       integration: new integrations.HttpLambdaIntegration("AdminLambda", this.adminHandler),
-      authorizer,
     });
 
     // ステージ全体（全利用者共有）の上限。低すぎると未認証リクエストの連打だけで正規利用者まで

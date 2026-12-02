@@ -1,40 +1,37 @@
 import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, apiFetch } from "../api.js";
-import { useAuth } from "./AuthContext.js";
-import { ROLE_ROUTES } from "./roles.js";
-import { callWithSession } from "./tokenFlow.js";
+import { reasonOf, useAuth } from "./AuthContext.js";
+import { ROLE_ROUTES, screenOfPath } from "./roles.js";
 
 /**
- * ログイン中の利用者として API を呼ぶ。アクセストークンの期限が近ければ、先にリフレッシュトークンで
- * 更新する（ログインから 8 時間まで。docs/design.md §4.2）。更新できずトークンも使えない場合は、
- * ログイン画面へ遷移し、ログイン後に元の画面へ戻れるよう遷移元を渡す。
+ * ログイン中の利用者として API を呼ぶ（docs/design.md §17.8）。401（ログインから 8 時間を過ぎた・ログアウトした・
+ * 使えないアカウント）なら未ログインにしてこの画面のログイン画面へ移り、ログイン後に元の画面へ戻れるよう遷移元を渡す
  */
 export function useApi() {
-  // セッションは最新の値を読む（依存に入れない）。トークンを更新しても返す関数を変えず、
-  // それに依存した画面の読み込み（フォームの作り直し）を起こさないため
-  const { currentSession, signOut, refresh } = useAuth();
+  const { forget } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
   return useCallback(
-    async <T>(path: string, init?: RequestInit, read?: "json" | "blob"): Promise<T> =>
-      callWithSession<T>({
-        session: currentSession(),
-        refresh,
-        call: (accessToken) => apiFetch<T>(accessToken, path, init, read),
-        toLogin: async () => {
-          const role = currentSession()?.role;
-          const login = role ? ROLE_ROUTES[role].login : "/login";
-          await signOut();
-          navigate(login, {
+    async <T>(path: string, init?: RequestInit, read?: "json" | "blob"): Promise<T> => {
+      try {
+        return await apiFetch<T>(path, init, read);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          forget();
+          navigate(ROLE_ROUTES[screenOfPath(location.pathname)].login, {
             replace: true,
-            state: { from: location.pathname, reason: "expired" },
+            state: {
+              from: location.pathname,
+              // 使っている途中の 401 は、Cookie が無くなった（別のタブでログアウトした）ときも期限切れとして知らせる
+              reason: reasonOf(e) ?? "expired",
+            },
           });
-        },
-        isUnauthorized: (e) => e instanceof ApiError && e.status === 401,
-        expired: () => new ApiError(401, "UNAUTHORIZED", "ログインの有効期限が切れました"),
-      }),
-    [currentSession, refresh, signOut, navigate, location.pathname],
+        }
+        throw e;
+      }
+    },
+    [forget, navigate, location.pathname],
   );
 }

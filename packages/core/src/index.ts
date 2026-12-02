@@ -14,4 +14,5 @@ export * from "./paging.js";
 export * from "./purge.js";
 export * from "./results.js";
 export * from "./roles.js";
+export * from "./sessions.js";
 export * from "./users.js";

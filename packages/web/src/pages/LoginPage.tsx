@@ -1,19 +1,21 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
-import { ApiError } from "../api.js";
-import { useAuth, WrongRoleError } from "../auth/AuthContext.js";
-import { describeError, startEmailOtp, verifyEmailOtp } from "../auth/cognito.js";
+import { ApiError, messageOf, startLogin, verifyLogin } from "../api.js";
+import { useAuth } from "../auth/AuthContext.js";
 import { ROLE_ROUTES, type ScreenRole, safeReturnPath } from "../auth/roles.js";
-import { isUsable } from "../auth/session.js";
 
-type Step = { kind: "email" } | { kind: "code"; email: string; session: string };
+type Step = { kind: "email" } | { kind: "code"; email: string; challenge: string };
 
+/**
+ * ログイン画面（docs/design.md §17.2・§17.8）。パスコードの送信と確認は API 経由で行い、
+ * 成功するとサーバーがセッションの Cookie を付ける。画面はトークンを扱わない
+ */
 export function LoginPage(props: { userRole: ScreenRole }) {
-  const { config, session, signIn, signOut } = useAuth();
+  const { state, me, signIn } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const state = location.state as { from?: unknown; reason?: string } | null;
-  const returnTo = safeReturnPath(props.userRole, state?.from);
+  const nav = location.state as { from?: unknown; reason?: string } | null;
+  const returnTo = safeReturnPath(props.userRole, nav?.from);
   const routes = ROLE_ROUTES[props.userRole];
 
   const [step, setStep] = useState<Step>({ kind: "email" });
@@ -22,16 +24,9 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  // 使えなくなったセッションは消す（タブに残さない）
-  useEffect(() => {
-    if (session && !isUsable(session)) void signOut();
-  }, [session, signOut]);
-
-  // 使えないセッション（期限切れで更新もできない）では戻さず、ログインのフォームを出す。
-  // 戻すと、画面のガードがまたここへ送り、リダイレクトが繰り返される（#94）
-  if (session?.role === props.userRole && isUsable(session)) {
-    return <Navigate to={returnTo} replace />;
-  }
+  if (state.status === "loading") return <p className="content">読み込み中…</p>;
+  // すでにこの画面のロールでログインしていれば、元の画面へ戻す
+  if (me?.roles.includes(props.userRole)) return <Navigate to={returnTo} replace />;
 
   const onSubmitEmail = async (e: FormEvent) => {
     e.preventDefault();
@@ -39,15 +34,11 @@ export function LoginPage(props: { userRole: ScreenRole }) {
     setBusy(true);
     try {
       const normalized = email.trim().toLowerCase();
-      const result = await startEmailOtp(config, normalized);
-      if (result.kind === "tokens") {
-        await complete(result.tokens);
-      } else {
-        setStep({ kind: "code", email: normalized, session: result.session });
-        setCode("");
-      }
+      const { challenge } = await startLogin(normalized);
+      setStep({ kind: "code", email: normalized, challenge });
+      setCode("");
     } catch (err) {
-      setError(describeError(err));
+      setError(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -59,16 +50,19 @@ export function LoginPage(props: { userRole: ScreenRole }) {
     setError(undefined);
     setBusy(true);
     try {
-      const tokens = await verifyEmailOtp(config, {
+      const signedIn = await verifyLogin({
         email: step.email,
-        session: step.session,
         code: code.trim(),
+        challenge: step.challenge,
+        screen: props.userRole,
       });
-      await complete(tokens);
+      signIn(signedIn);
+      navigate(returnTo, { replace: true });
     } catch (err) {
-      setError(describeError(err));
-      const code = (err as { code?: string }).code;
-      if (code === "NotAuthorizedException" || code === "ExpiredCodeException") {
+      setError(messageOf(err));
+      // パスコードの誤り（LOGIN_RETRY）・試行の上限は、そのまま入力し直せる。それ以外は最初から
+      const code = err instanceof ApiError ? err.code : undefined;
+      if (code !== "LOGIN_RETRY" && code !== "TOO_MANY_REQUESTS" && code !== "NETWORK") {
         setStep({ kind: "email" });
       }
     } finally {
@@ -76,28 +70,25 @@ export function LoginPage(props: { userRole: ScreenRole }) {
     }
   };
 
-  const complete = async (tokens: Parameters<typeof signIn>[0]) => {
-    try {
-      await signIn(tokens, props.userRole);
-    } catch (err) {
-      setStep({ kind: "email" });
-      if (err instanceof WrongRoleError || (err instanceof ApiError && err.status === 403)) {
-        // 候補者が採点者画面から（またはその逆）ログインした場合、無効化済みの場合は拒否する
-        setError("このアカウントではこの画面にログインできません。");
-        return;
-      }
-      throw err;
-    }
-    navigate(returnTo, { replace: true });
-  };
-
   return (
     <main className="card">
       <h1>{routes.label} ログイン</h1>
-      {state?.reason === "expired" && (
+      {(nav?.reason === "expired" ||
+        (state.status === "anonymous" && state.reason === "expired")) && (
         <p className="notice">
           ログインの有効期限が切れました。再度ログインしてください。
           {props.userRole === "candidate" && "入力途中の回答はこのタブに一時保存されています。"}
+        </p>
+      )}
+      {(nav?.reason === "unavailable" ||
+        (state.status === "anonymous" && state.reason === "unavailable")) && (
+        <p className="notice">このアカウントは使えません。管理者に確認してください。</p>
+      )}
+      {me && (
+        // ログインしているが、この画面のロールを持たない（例：採点者だけの人が管理画面を開いた）
+        <p className="notice">
+          {me.name} さんのアカウントでは、{routes.label}
+          の画面を使えません。別のアカウントでログインしてください。
         </p>
       )}
       {step.kind === "email" ? (

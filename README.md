@@ -40,17 +40,17 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 ```
 
 - dev アカウントの AWS 認証情報が必要（管理 CLI と同じ）。対象は dev に固定しており、prod には実行できない
-- ログインはメール OTP のため自動化できない。テスト用ユーザーに限り、実行ごとに生成したパスワードで Cognito のトークンを取り、画面の sessionStorage に入れて開く。**OTP を入力するログイン画面はテストの対象外**
+- ログインはメール OTP のため自動化できない。テストの仕組みが IAM でログインのセッションを DynamoDB に作り、その ID を Cookie に入れて画面を開く（docs/design.md §17.10）。作ったセッションは終了時に消す。**OTP を入力するログイン画面はテストの対象外**（マージ後に手動で確かめる）
 - テスト用の候補者（`e2e-cand-…@example.com`）は実行ごとに作り、終了時に `user:purge` と同じ処理で削除する（途中で失敗しても、取消・採点の確定をしてから削除する）
-- 採点者 `e2e-grader@example.com` は削除できないため使い回す。終了時にパスワードを再びランダムな値に戻し、リフレッシュトークンを失効させる（アクセストークンは発行から 60 分まで有効）
-- 管理画面のテストは、dev に常設の管理者 `e2e-admin@example.com` を使う（なければ `npm run admin -- -e dev admin:add --email e2e-admin@example.com --name "E2E 管理者"` で登録する）。e2e-grader への管理者のロールの付与と削除を画面から行い、終了時に e2e-grader を採点者だけに戻す。実行ごとの候補者を画面から登録・無効化し、終了時に削除する。パスワードの扱いは e2e-grader と同じ
+- 採点者 `e2e-grader@example.com` は削除できないため使い回す。終了時に、その実行で作ったセッションを消す
+- 管理画面のテストは、dev に常設の管理者 `e2e-admin@example.com` を使う（なければ `npm run admin -- -e dev admin:add --email e2e-admin@example.com --name "E2E 管理者"` で登録する）。e2e-grader への管理者のロールの付与と削除を画面から行い、終了時に e2e-grader を採点者だけに戻す。実行ごとの候補者を画面から登録・無効化し、終了時に削除する。セッションの扱いは e2e-grader と同じ
 - 受験の管理画面のテストは、実行ごとの候補者に画面から受験を発行し、e2e-grader の割り当て・期限の変更・取消と、採点結果の CSV の出力を行う。ダウンロードした CSV は Playwright の一時ファイルのまま読み、コピーしない。候補者は終了時に削除する
 - 課題の管理画面のテストは、実行ごとに `e2e-exam-…` の課題を画面で作って公開し、その課題への受験の発行、CLI で新しい版を投入した後の作り直し、保存していない変更の確認を確かめる。課題は終了時に IAM の権限で削除する（`@haccoli/admin-cli/testing` の `deleteE2eExam`。dev の `e2e-exam-` で始まる課題だけ消せる）
 - 課題 `exams/sample-2026` を投入する（内容が同じなら何もしない）
 - **CSP の違反**：各テストで開いた画面の `securitypolicyviolation` を集め、1 件でもあればそのテストを失敗にする（`openPage` の後片付けで、`expect.soft` で確かめる。テスト本体の失敗と違反の両方が報告に出る）。失敗のメッセージには、違反した項目（`violatedDirective`）・読み込もうとしたもの（`blockedURI`）・画面を出す。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）や、ライブラリの追加・外部への通信で CSP の許可を足し忘れたことに気づくため
   - ローカルの SPA（`HACCOLI_E2E_BASE_URL=http://localhost:5173`）には CSP が付かないため、違反は常に 0 件になり、確かめられない。CSP に関わる変更は、dev にデプロイした後の `npm run e2e` で確かめる
   - ブラウザは Chromium（`Desktop Chrome`）だけ。画面はエンジンで差が出やすい機能（Worker・`eval`）を使っていないため、WebKit（Safari）は足していない（`blob:` は採点結果の CSV のダウンロードにだけ使う）
-- 通常の CI（`npm test`）には含めない。失敗時のスクリーンショットとトレースは `packages/e2e/test-results/` に出る。トレースにはトークンを含む通信が残るため、共有しない（確認後に削除する）
+- 通常の CI（`npm test`）には含めない。失敗時のスクリーンショットとトレースは `packages/e2e/test-results/` に出る。トレースにはセッション ID（Cookie）を含む通信が残るため、共有しない（確認後に削除する）
 
 ## デプロイ（GitHub Actions）
 
@@ -150,8 +150,7 @@ prod の初回デプロイ後、通知先に SNS の確認メールが届く。�
 ### ローカルで SPA を動かす
 
 ```bash
-npm run admin -- -e dev web:config   # packages/web/public/config.json を生成
-# /api はデプロイ済み環境へプロキシする（WebUrl を指定）
+# /api はデプロイ済み環境へプロキシする（WebUrl を指定）。ログインは API 経由で、Cookie は localhost に付く
 HACCOLI_WEB_URL=https://xxxx.cloudfront.net npm run web:dev   # http://localhost:5173
 ```
 
@@ -179,7 +178,6 @@ npm run admin -- --help
 | `result:export --exam [--out results.csv]`                                                    | 採点結果を CSV 出力（受験 × 採点者ごとに 1 行。候補者の個人情報を含む）                                                                                         |
 | `user:purge --email`                                                                          | 候補者の個人データを削除（Cognito・DynamoDB・S3 の全バージョン）。採点が終わっていない受験があると拒否。dev でも確認あり。元に戻せない                          |
 | `audit:list [--month YYYY-MM] [--action]`                                                     | 監査ログの一覧（JST の月ごと、新しい順。既定は今月）                                                                                                            |
-| `web:config`                                                                                  | ローカル開発用の SPA 設定を生成                                                                                                                                 |
 
 prod に対する変更操作は確認プロンプトが出る（`-y` で省略）。
 

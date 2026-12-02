@@ -9,7 +9,7 @@ import type { AdminApiDeps } from "./deps.js";
  * 別の Lambda で動く（HTTP API の /api/admin/{proxy+} だけがここに来る）。
  * Cognito のユーザー管理・Scan・監査ログのテーブルの権限は、この Lambda だけが持つ。
  *
- * すべてのルートで、トークンのグループと DynamoDB の roles の両方に admin があることを求める。
+ * すべてのルートで、ログイン時のグループと DynamoDB の roles の両方に admin があることを求める。
  * 候補者・採点者のルートは置かない。
  */
 export function createAdminApp(deps: AdminApiDeps) {

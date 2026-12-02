@@ -34,7 +34,7 @@ describe("Cognito", () => {
 });
 
 describe("CloudFront", () => {
-  it("/api/* はキャッシュせず、全ビューアーヘッダー（Authorization を含む）を転送する", () => {
+  it("/api/* はキャッシュせず、全ビューアーヘッダー（Cookie・独自のヘッダーを含む）を転送する", () => {
     template.hasResourceProperties("AWS::CloudFront::Distribution", {
       DistributionConfig: Match.objectLike({
         CacheBehaviors: [
@@ -121,7 +121,11 @@ function statementsOf(policyPrefix: string) {
   expect(Object.keys(policies).length).toBeGreaterThan(0);
   return Object.values(policies).flatMap(
     (p) =>
-      p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[],
+      p.Properties.PolicyDocument.Statement as {
+        Action: string | string[];
+        Resource: unknown;
+        Condition?: unknown;
+      }[],
   );
 }
 const actionsOf = (statements: { Action: string | string[] }[]) =>
@@ -153,18 +157,26 @@ describe("管理者 API（docs/design.md §14.3）", () => {
     expect(JSON.stringify(statements)).not.toContain("AuditTable");
   });
 
-  it("管理者 API の Lambda の権限は、使う操作だけ（業務データ・監査ログとも削除なし）", () => {
+  it("管理者 API の Lambda の権限は、使う操作だけ（業務データ・監査ログとも削除なし。セッションだけ消せる）", () => {
     const statements = statementsOf("ApiAdminHandler");
     const on = (logicalId: RegExp) =>
       actionsOf(statements.filter((s) => logicalId.test(JSON.stringify(s.Resource))));
+    // DeleteItem はセッション（SESSION#…）だけに絞る（docs/design.md §17.5）
     expect(on(/"DataTable[0-9A-F]{8}"/)).toEqual([
       "dynamodb:ConditionCheckItem",
+      "dynamodb:DeleteItem",
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:Query",
       "dynamodb:Scan",
       "dynamodb:UpdateItem",
     ]);
+    const deletes = statements.filter((s) => actionsOf([s]).includes("dynamodb:DeleteItem"));
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.Action).toBe("dynamodb:DeleteItem");
+    expect(deletes[0]?.Condition).toEqual({
+      "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["SESSION#*"] },
+    });
     // 監査ログ: 記録と一覧だけ。DeleteItem・BatchWriteItem などは与えない
     expect(on(/"DataAuditTable[0-9A-F]{8}"/)).toEqual([
       "dynamodb:PutItem",
@@ -204,6 +216,7 @@ describe("管理者 API（docs/design.md §14.3）", () => {
           AUDIT_TABLE_NAME: Match.anyValue(),
           USER_POOL_ID: Match.anyValue(),
           SUBMISSIONS_BUCKET: Match.anyValue(),
+          ORIGIN_SECRET: Match.anyValue(),
         }),
       },
       Timeout: 25,
@@ -212,7 +225,7 @@ describe("管理者 API（docs/design.md §14.3）", () => {
 });
 
 describe("API", () => {
-  it("Lambda の DynamoDB 権限は必要な操作のみ（Scan・削除・一括取得なし）", () => {
+  it("Lambda の DynamoDB 権限は必要な操作のみ（Scan・一括取得なし。削除はセッションだけ）", () => {
     const policies = template.findResources("AWS::IAM::Policy", {
       Properties: { PolicyName: Match.stringLikeRegexp("ApiHandler") },
     });
@@ -224,6 +237,7 @@ describe("API", () => {
     // Query はテーブル・GSI1 と、GSI2（採点者の受験の一覧）の 2 つの文にある
     expect([...new Set(actions.filter((a: string) => a.startsWith("dynamodb:")))].sort()).toEqual([
       "dynamodb:ConditionCheckItem",
+      "dynamodb:DeleteItem",
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:Query",
@@ -237,11 +251,25 @@ describe("API", () => {
     });
   });
 
-  it("全ルートに JWT オーソライザーを付ける", () => {
+  it("オーソライザーは付けない（Lambda が秘密のヘッダーと Cookie のセッションを確かめる。docs/design.md §17.5）", () => {
+    expect(template.findResources("AWS::ApiGatewayV2::Authorizer")).toEqual({});
     const routes = template.findResources("AWS::ApiGatewayV2::Route");
     for (const r of Object.values(routes)) {
-      expect(r.Properties.AuthorizationType).toBe("JWT");
+      expect(r.Properties.AuthorizationType ?? "NONE").toBe("NONE");
     }
+  });
+
+  it("候補者・採点者の API の Lambda に、秘密のヘッダーの値と、ログインに使う User Pool・クライアントを渡す", () => {
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: {
+        Variables: Match.objectLike({
+          ORIGIN_SECRET: Match.anyValue(),
+          USER_POOL_ID: Match.anyValue(),
+          USER_POOL_CLIENT_ID: Match.anyValue(),
+        }),
+      },
+      MemorySize: 1024,
+    });
   });
 });
 

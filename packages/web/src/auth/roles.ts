@@ -2,7 +2,9 @@ export type { Role } from "@haccoli/shared";
 
 import type { Role } from "@haccoli/shared";
 
-/** 画面のあるロール。採点者と管理者を兼ねる人は、画面ごとにログインする（docs/design.md §14.2） */
+/**
+ * 画面のあるロール。採点者と管理者を兼ねる人は、1 回のログインで両方の画面を使える（docs/design.md §17.1）
+ */
 export type ScreenRole = Role;
 
 export const ROLE_ROUTES: Record<ScreenRole, { login: string; home: string; label: string }> = {
@@ -10,6 +12,14 @@ export const ROLE_ROUTES: Record<ScreenRole, { login: string; home: string; labe
   grader: { login: "/grader/login", home: "/grader", label: "採点" },
   admin: { login: "/admin/login", home: "/admin", label: "管理" },
 };
+
+/** パスがどのロールの画面か（ログイン画面へ戻るときに使う） */
+export function screenOfPath(pathname: string): ScreenRole {
+  const under = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+  if (under("/admin")) return "admin";
+  if (under("/grader")) return "grader";
+  return "candidate";
+}
 
 /**
  * ログイン後の戻り先。そのロールの画面配下の相対パスのみ許可する（オープンリダイレクト防止）。

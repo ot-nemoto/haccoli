@@ -15,6 +15,8 @@ export interface StackOutputs {
   AuditTableName: string;
   WebUrl: string;
   SubmissionsBucket: string;
+  /** API Gateway の既定エンドポイント（E2E で、CloudFront を通らない要求が拒否されることを確かめる。§17.4） */
+  ApiEndpoint: string;
 }
 
 export interface Context {
@@ -36,6 +38,7 @@ const OUTPUT_KEYS = [
   "AuditTableName",
   "WebUrl",
   "SubmissionsBucket",
+  "ApiEndpoint",
 ] as const;
 
 /**

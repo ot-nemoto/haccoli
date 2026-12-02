@@ -1,22 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
-import {
-  AdminSetUserPasswordCommand,
-  AdminUserGlobalSignOutCommand,
-  InitiateAuthCommand,
-} from "@aws-sdk/client-cognito-identity-provider";
+import { AdminListGroupsForUserCommand } from "@aws-sdk/client-cognito-identity-provider";
 import { type Context, createContext } from "@haccoli/admin-cli/context";
 import {
   addRole,
   assignGraders,
   cancelAttempt,
+  dynamoSessionStore,
   effectiveStatus,
   executePurge,
   finalizeGrade,
   findUserByEmail,
   getAttemptBundle,
   getAttemptExam,
+  isRole,
   issueAttempt,
   jstDate,
   listAttemptsByCandidate,
@@ -26,19 +24,20 @@ import {
   type Role,
   registerUser,
   removeRole,
+  SESSION_MAX_MS,
   s3FileVersionStore,
   saveGrade,
   type UserProfile,
 } from "@haccoli/core";
-import { type MeResponse, questionsOf } from "@haccoli/shared";
+import { questionsOf, SESSION_COOKIE } from "@haccoli/shared";
 import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
 
 /**
  * dev 環境に対する E2E テストの準備と後片付け。
  *
- * ログインはメール OTP のため自動化できない。テスト用ユーザーに限り、実行ごとに生成した
- * パスワードを設定して Cognito のトークンを取り、画面の sessionStorage に入れる。
- * パスワードはどこにも保存せず、終了時にもう一度ランダムな値に戻す。
+ * ログインはメール OTP のため自動化できない。テストの仕組みが IAM でログインのセッションを
+ * テーブルに作り（docs/design.md §17.10）、その ID を Cookie に入れて画面を開く。
+ * 作ったセッションは後片付けで消す（消し損ねても、ログインから 8 時間で使えなくなり、TTL で消える）。
  */
 
 export const EXAM_ID = "sample-2026";
@@ -46,12 +45,11 @@ export const EXAM_ID = "sample-2026";
 export const GRADER_EMAIL = "e2e-grader@example.com";
 /** 管理画面のテスト用の管理者。dev に常設する（作成は CLI の admin:add。Issue #28） */
 export const ADMIN_EMAIL = "e2e-admin@example.com";
-/** 画面の保存先（packages/web/src/auth/session.ts と合わせる） */
-export const SESSION_KEY = "haccoli.session";
+export { SESSION_COOKIE };
 
 export interface Actor {
   user: UserProfile;
-  /** sessionStorage に入れる値（packages/web/src/auth/session.ts の Session） */
+  /** ログインのセッション ID（Cookie の値） */
   session: string;
 }
 
@@ -133,7 +131,6 @@ export async function attemptStatus(f: Fixture): Promise<string | undefined> {
  */
 export async function tearDown(ctx: Context, candidateEmail: string): Promise<void> {
   const errors: unknown[] = [];
-  const grader = await findUserByEmail(ctx.deps, GRADER_EMAIL);
   const candidate = await findUserByEmail(ctx.deps, candidateEmail);
   if (candidate) {
     try {
@@ -147,13 +144,11 @@ export async function tearDown(ctx: Context, candidateEmail: string): Promise<vo
       errors.push(e);
     }
   }
-  // 採点者は残すので、テストで使ったパスワードを使えなくし、リフレッシュトークンも失効させる
-  if (grader) {
-    try {
-      await lockOut(ctx, grader.email);
-    } catch (e) {
-      errors.push(e);
-    }
+  // この実行で作った、候補者・採点者のログインのセッションを消す
+  try {
+    await revokeSessions(ctx, [candidateEmail, GRADER_EMAIL]);
+  } catch (e) {
+    errors.push(e);
   }
   if (errors.length > 0) {
     throw new AggregateError(errors, `E2E の後片付けに失敗しました（候補者: ${candidateEmail}）`);
@@ -188,8 +183,8 @@ export async function prepareStaff(ctx: Context): Promise<StaffFixture> {
   return {
     ctx,
     webUrl: process.env.HACCOLI_E2E_BASE_URL || ctx.outputs.WebUrl,
-    admin: { user: admin, session: await sessionFor(ctx, admin, "admin") },
-    grader: { user: grader, session: await sessionFor(ctx, grader, "grader") },
+    admin: { user: admin, session: await sessionFor(ctx, admin) },
+    grader: { user: grader, session: await sessionFor(ctx, grader) },
   };
 }
 
@@ -206,12 +201,12 @@ export async function prepareUnassignedGrader(ctx: Context): Promise<Actor> {
   if (!user.roles.includes("grader")) {
     user = await addRole(ctx.deps, { email: ADMIN_EMAIL, role: "grader" });
   }
-  return { user, session: await sessionFor(ctx, user, "grader") };
+  return { user, session: await sessionFor(ctx, user) };
 }
 
 /**
  * 管理画面のテストの後片付け。採点者のロールを grader だけに戻し（テストで admin を付与するため）、
- * 管理者・採点者のパスワードを使えなくする
+ * この実行で作った管理者・採点者のログインのセッションを消す
  */
 export async function tearDownStaff(ctx: Context): Promise<void> {
   const errors: unknown[] = [];
@@ -224,9 +219,7 @@ export async function tearDownStaff(ctx: Context): Promise<void> {
   if (admin?.roles.includes("grader")) {
     await removeRole(ctx.deps, { email: ADMIN_EMAIL, role: "grader" }).catch((e) => errors.push(e));
   }
-  for (const email of [ADMIN_EMAIL, GRADER_EMAIL]) {
-    await lockOut(ctx, email).catch((e) => errors.push(e));
-  }
+  await revokeSessions(ctx, [ADMIN_EMAIL, GRADER_EMAIL]).catch((e) => errors.push(e));
   if (errors.length > 0) throw new AggregateError(errors, "E2E の後片付けに失敗しました");
 }
 
@@ -243,15 +236,17 @@ export interface CspViolation {
 const CSP_BINDING = "__haccoliCspViolation";
 
 /**
- * トークンを sessionStorage に入れた状態で画面を開く（OTP のログインを経ない）。
+ * ログインのセッションの Cookie を入れた状態で画面を開く（OTP のログインを経ない。docs/design.md §17.10）。
  *
  * CloudFront が付ける CSP（packages/infra/lib/web.ts）の違反も集め、後片付け（await using）のときに
  * 1 件でもあればテストを失敗にする（expect.soft）。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）も
  * 見逃さないため。違反はその都度 Node 側に送る（ページを移動しても消えない）。
  * ローカルの SPA（HACCOLI_E2E_BASE_URL=http://localhost:5173）には CSP が付かないので、常に 0 件になる
  *
- * 同じく後片付けのときに、ブラウザを閉じても残る場所（localStorage・Cookie・IndexedDB）に何も無いことを確かめる。
- * トークンや回答はタブを閉じたら消える sessionStorage にだけ置く（docs/design.md §4.2・§7.2）
+ * 同じく後片付けのときに、ログインの情報の置き場所を確かめる（docs/design.md §17.8）。
+ * - Cookie はログインのセッションだけで、HttpOnly・Secure・SameSite=Strict（画面の JavaScript から読めない）
+ * - localStorage・IndexedDB には何も無い
+ * - sessionStorage（入力途中の回答の一時保存。§7.2）にセッション ID が無い
  */
 export async function openPage(
   browser: Browser,
@@ -260,6 +255,7 @@ export async function openPage(
   path: string,
 ): Promise<{ page: Page; [Symbol.asyncDispose]: () => Promise<void> }> {
   const context = await browser.newContext({ baseURL: webUrl });
+  await context.addCookies([sessionCookie(webUrl, session)]);
   const violations: CspViolation[] = [];
   await context.exposeBinding(CSP_BINDING, (_source, v: CspViolation) => {
     violations.push(v);
@@ -276,12 +272,6 @@ export async function openPage(
       });
     });
   }, CSP_BINDING);
-  await context.addInitScript(
-    ([key, value]) => {
-      if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, value);
-    },
-    [SESSION_KEY, session] as const,
-  );
   let page: Page;
   try {
     page = await context.newPage();
@@ -312,10 +302,16 @@ export async function openPage(
         const state = (await context.storageState({
           indexedDB: true,
         })) as StorageStateWithIndexedDB;
+        const host = new URL(webUrl).hostname;
         expect
           .soft(
             {
-              cookies: state.cookies.map((c) => `${c.domain} ${c.name}`),
+              cookies: state.cookies
+                .filter((c) => !(c.name === SESSION_COOKIE && c.domain === host))
+                .map((c) => `${c.domain} ${c.name}`),
+              sessionCookie: state.cookies
+                .filter((c) => c.name === SESSION_COOKIE)
+                .map((c) => `${c.httpOnly} ${c.secure} ${c.sameSite} ${c.path} ${c.expires}`),
               localStorage: state.origins.flatMap((o) =>
                 o.localStorage.map((e) => `${o.origin} ${e.name}`),
               ),
@@ -323,9 +319,31 @@ export async function openPage(
                 (o.indexedDB ?? []).map((d) => `${o.origin} ${d.name}`),
               ),
             },
-            "ブラウザを閉じても残る場所（Cookie・localStorage・IndexedDB）に何も無いこと",
+            "Cookie はログインのセッション（HttpOnly・Secure・SameSite=Strict・期限なし）だけで、localStorage・IndexedDB に何も無いこと",
           )
-          .toEqual({ cookies: [], localStorage: [], indexedDB: [] });
+          .toEqual({
+            cookies: [],
+            // ログアウトしたテストでは Cookie が消えている
+            sessionCookie: state.cookies.some((c) => c.name === SESSION_COOKIE)
+              ? ["true true Strict / -1"]
+              : [],
+            localStorage: [],
+            indexedDB: [],
+          });
+        // 入力途中の回答の一時保存（sessionStorage）に、セッション ID を置かない
+        const leaked = await Promise.all(
+          context
+            .pages()
+            .map((p) =>
+              p
+                .evaluate(
+                  (id) => Object.values(sessionStorage).some((v) => v.includes(id)),
+                  session,
+                )
+                .catch(() => false),
+            ),
+        );
+        expect.soft(leaked.includes(true), "sessionStorage にセッション ID が無いこと").toBe(false);
       } finally {
         await context.close();
       }
@@ -344,15 +362,42 @@ export function formatCspViolation(v: CspViolation): string {
   return `${v.violatedDirective}: ${v.blockedURI}（${v.documentURI}${source}）`;
 }
 
-/**
- * テストで使ったパスワードを使えなくし、リフレッシュトークンも失効させる
- * （アクセストークンは有効期限の 60 分まで使える。API Gateway の JWT 検証は失効を見ないため）
- */
-async function lockOut(ctx: Context, email: string): Promise<void> {
-  await setPassword(ctx, email, unusablePassword());
-  await ctx.deps.cognito.send(
-    new AdminUserGlobalSignOutCommand({ UserPoolId: ctx.deps.userPoolId, Username: email }),
-  );
+/** ブラウザに入れるセッションの Cookie（サーバーが付けるのと同じ属性。docs/design.md §17.4） */
+export function sessionCookie(webUrl: string, id: string) {
+  return {
+    name: SESSION_COOKIE,
+    value: id,
+    // url を指定すると、Domain を持たない（そのホストだけの）Cookie になる。__Host- の条件
+    url: new URL("/", webUrl).toString(),
+    httpOnly: true,
+    secure: true,
+    sameSite: "Strict" as const,
+  };
+}
+
+/** この実行（このワーカー）で作ったセッション。後片付けで、利用者ごとに消す */
+const issued: { id: string; email: string }[] = [];
+
+const sessions = (ctx: Context, now?: () => Date) =>
+  dynamoSessionStore({ ddb: ctx.deps.ddb, tableName: ctx.deps.tableName, now });
+
+/** この実行で作った、指定した利用者のセッションを消す */
+async function revokeSessions(ctx: Context, emails: string[]): Promise<void> {
+  const store = sessions(ctx);
+  for (const s of issued.filter((i) => emails.includes(i.email))) {
+    await store.delete(s.id);
+    issued.splice(issued.indexOf(s), 1);
+  }
+}
+
+/** セッションを消す（ログアウトしたのと同じ。テストで、セッションが使えなくなったときの動きを確かめる） */
+export async function deleteSession(ctx: Context, id: string): Promise<void> {
+  await sessions(ctx).delete(id);
+}
+
+/** セッションがまだ使えるか */
+export async function sessionUsable(ctx: Context, id: string): Promise<boolean> {
+  return (await sessions(ctx).get(id)) !== undefined;
 }
 
 async function settleAttempts(ctx: Context, candidateSub: string): Promise<void> {
@@ -411,54 +456,33 @@ export async function devContext(): Promise<Context> {
   return ctx;
 }
 
-async function sessionFor(
+/**
+ * ログインのセッションを作る（パスコードのログインの代わり。docs/design.md §17.10）。
+ * グループは、ログインのときと同じく Cognito のグループを読む（既定）。groups で決めることもできる。
+ * loginAgoMs を指定すると、その時間だけ前にログインしたセッションにする（8 時間を過ぎたときの確認）
+ */
+export async function sessionFor(
   ctx: Context,
   user: UserProfile,
-  // ログインした画面のロール（packages/web/src/auth/session.ts）
-  role: Role = user.roles.includes("candidate") ? "candidate" : "grader",
+  opts: { groups?: Role[]; loginAgoMs?: number } = {},
 ): Promise<string> {
-  const password = unusablePassword();
-  await setPassword(ctx, user.email, password);
+  const groups = opts.groups ?? (await cognitoGroups(ctx, user.email));
+  const ago = opts.loginAgoMs;
+  const at = ago ? () => new Date(Date.now() - ago) : undefined;
+  const { id } = await sessions(ctx, at).create({ sub: user.sub, groups });
+  issued.push({ id, email: user.email });
+  return id;
+}
+
+/** ログインから 8 時間を過ぎたセッション */
+export const expiredSessionFor = (ctx: Context, user: UserProfile) =>
+  sessionFor(ctx, user, { loginAgoMs: SESSION_MAX_MS + 60_000 });
+
+async function cognitoGroups(ctx: Context, email: string): Promise<Role[]> {
   const res = await ctx.deps.cognito.send(
-    new InitiateAuthCommand({
-      ClientId: ctx.outputs.UserPoolClientId,
-      AuthFlow: "USER_AUTH",
-      AuthParameters: { USERNAME: user.email, PASSWORD: password, PREFERRED_CHALLENGE: "PASSWORD" },
-    }),
+    new AdminListGroupsForUserCommand({ UserPoolId: ctx.deps.userPoolId, Username: email }),
   );
-  const r = res.AuthenticationResult;
-  if (!r?.IdToken || !r.AccessToken || !r.ExpiresIn) {
-    throw new Error(`トークンを取得できませんでした（${res.ChallengeName ?? "不明"}）`);
-  }
-  const me: MeResponse = { sub: user.sub, name: user.name, roles: user.roles };
-  return JSON.stringify({
-    tokens: {
-      idToken: r.IdToken,
-      accessToken: r.AccessToken,
-      refreshToken: r.RefreshToken,
-      expiresIn: r.ExpiresIn,
-    },
-    user: me,
-    role,
-    expiresAt: Date.now() + r.ExpiresIn * 1000,
-    // ログインした時刻（ここから 8 時間までトークンを更新できる。packages/web/src/auth/session.ts）
-    loginAt: Date.now(),
-  });
-}
-
-async function setPassword(ctx: Context, email: string, password: string): Promise<void> {
-  await ctx.deps.cognito.send(
-    new AdminSetUserPasswordCommand({
-      UserPoolId: ctx.deps.userPoolId,
-      Username: email,
-      Password: password,
-      Permanent: true,
-    }),
-  );
-}
-
-function unusablePassword(): string {
-  return `${randomBytes(48).toString("base64url")}Aa1!`;
+  return (res.Groups ?? []).map((g) => g.GroupName).filter(isRole);
 }
 
 /** 提出用の小さな zip（無圧縮・1 ファイル）。サーバーは先頭のマジックナンバーで検証する */

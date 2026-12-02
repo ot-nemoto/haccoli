@@ -1,6 +1,11 @@
-import { CfnOutput, Stack, type StackProps } from "aws-cdk-lib";
+import {
+  CfnOutput,
+  Stack,
+  type StackProps,
+  aws_secretsmanager as secretsmanager,
+} from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import { Api } from "./api.js";
+import { Api, ORIGIN_HEADER } from "./api.js";
 import { Auth } from "./auth.js";
 import type { EnvConfig } from "./config.js";
 import { Data } from "./data.js";
@@ -24,6 +29,13 @@ export class HaccoliStack extends Stack {
 
     const auth = new Auth(this, "Auth", props.config);
     const data = new Data(this, "Data", props.config);
+    // CloudFront を通った要求だけを API が受け付けるための秘密のヘッダーの値（docs/design.md §17.4）。
+    // 1 度だけ作り、デプロイのたびには変わらない
+    const originSecret = new secretsmanager.Secret(this, "OriginSecret", {
+      description: "haccoli: CloudFront から API へ付ける秘密のヘッダーの値",
+      generateSecretString: { passwordLength: 48, excludePunctuation: true },
+      removalPolicy: props.config.removalPolicy,
+    });
     const api = new Api(this, "Api", {
       config: props.config,
       userPool: auth.userPool,
@@ -31,20 +43,14 @@ export class HaccoliStack extends Stack {
       table: data.table,
       auditTable: data.auditTable,
       submissionsBucketName: submissionsBucketName(this),
+      originSecret,
     });
     const web = new Web(this, "Web", {
       distDir: props.webDistDir,
-      connectSources: [
-        `https://cognito-idp.${this.region}.amazonaws.com`,
-        // 提出ファイルはブラウザから S3 へ直接アップロードする
-        Storage.endpoint(this),
-      ],
+      // 画面は Cognito を直接呼ばない（ログインは API 経由。§17.9）。提出ファイルはブラウザから S3 へ直接送る
+      connectSources: [Storage.endpoint(this)],
       apiOriginDomain: api.originDomain,
-      runtimeConfig: {
-        region: this.region,
-        userPoolId: auth.userPool.userPoolId,
-        userPoolClientId: auth.webClient.userPoolClientId,
-      },
+      originHeaders: { [ORIGIN_HEADER]: originSecret.secretValue.unsafeUnwrap() },
     });
 
     const webOrigin = `https://${web.distribution.distributionDomainName}`;
@@ -75,6 +81,8 @@ export class HaccoliStack extends Stack {
     new CfnOutput(this, "ExpireFunctionName", { value: api.expireFunction.functionName });
     new CfnOutput(this, "SubmissionsBucket", { value: storage.submissions.bucketName });
     new CfnOutput(this, "WebUrl", { value: webOrigin });
+    // API Gateway の既定エンドポイント。CloudFront を通らない要求が拒否されることを E2E で確かめる（§17.4）
+    new CfnOutput(this, "ApiEndpoint", { value: api.httpApi.apiEndpoint });
     // スタック名はどのアカウントでも同じなので、CLI・E2E はこの出力で環境を取り違えていないか確かめる
     new CfnOutput(this, "EnvName", { value: props.config.envName });
   }

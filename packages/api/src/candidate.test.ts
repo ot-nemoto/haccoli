@@ -6,10 +6,10 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
+import { fakeLogin, fakeSessions, TEST_ORIGIN_SECRET, withSession } from "./test-support.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "ap-northeast-1" }));
 const ddbMock = mockClient(ddb);
@@ -23,7 +23,16 @@ const files = {
   delete: vi.fn(),
   createDownloadUrl: vi.fn(),
 };
-const app = createApp({ ddb, tableName: "t", now: () => new Date(NOW), files });
+const sessions = fakeSessions();
+const app = createApp({
+  ddb,
+  tableName: "t",
+  now: () => new Date(NOW),
+  files,
+  sessions,
+  originSecret: TEST_ORIGIN_SECRET,
+  login: fakeLogin(),
+});
 
 const user = { sub: "me", name: "山田", role: "candidate", disabled: false };
 const exam = {
@@ -79,16 +88,10 @@ function setup(a: Record<string, unknown> = {}, answers: Record<string, unknown>
     .resolves({ Items: [{ ...attempt, ...a }, ...answers] });
 }
 
-const event = {
-  requestContext: {
-    authorizer: {
-      jwt: { claims: { sub: "me", token_use: "access", "cognito:groups": "[candidate]" } },
-    },
-  },
-} as unknown as APIGatewayProxyEventV2WithJWTAuthorizer;
+const sid = sessions.add("me", ["candidate"]);
 
 const call = (path: string, init: RequestInit = {}) =>
-  app.request(`/api/candidate${path}`, init, { event });
+  app.request(`/api/candidate${path}`, withSession(sid, init));
 const put = (path: string, body: unknown) =>
   call(path, {
     method: "PUT",

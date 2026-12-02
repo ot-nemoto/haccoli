@@ -11,12 +11,12 @@ import { Construct } from "constructs";
 
 export interface WebProps {
   distDir: string;
-  /** SPA が起動時に読み込む /config.json の内容 */
-  runtimeConfig: Record<string, string>;
-  /** CSP の connect-src に許可するオリジン（Cognito）。API は同一オリジン（/api/*） */
+  /** CSP の connect-src に許可するオリジン（提出ファイルの S3）。API は同一オリジン（/api/*） */
   connectSources: string[];
   /** /api/* の転送先（API Gateway HTTP API のドメイン） */
   apiOriginDomain: string;
+  /** /api/* のオリジンへの要求に付ける秘密のヘッダー（docs/design.md §17.4） */
+  originHeaders: Record<string, string>;
 }
 
 /**
@@ -101,10 +101,12 @@ export class Web extends Construct {
         "/api/*": {
           origin: new origins.HttpOrigin(props.apiOriginDomain, {
             protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+            // API は、このヘッダーの無い要求（execute-api への直接の要求）を拒否する
+            customHeaders: props.originHeaders,
           }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-          // API はキャッシュしない。全ビューアーヘッダー転送のポリシーなら Authorization も転送される
+          // API はキャッシュしない。全ビューアーヘッダー（Cookie・独自のヘッダーを含む）を転送する
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           responseHeadersPolicy: headers,
@@ -115,10 +117,7 @@ export class Web extends Construct {
 
     new s3deploy.BucketDeployment(this, "Deploy", {
       destinationBucket: bucket,
-      sources: [
-        s3deploy.Source.asset(props.distDir),
-        s3deploy.Source.jsonData("config.json", props.runtimeConfig),
-      ],
+      sources: [s3deploy.Source.asset(props.distDir)],
       distribution: this.distribution,
       distributionPaths: ["/*"],
     });

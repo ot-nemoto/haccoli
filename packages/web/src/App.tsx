@@ -1,7 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AuthProvider } from "./auth/AuthContext.js";
 import { RequireRole } from "./auth/RequireRole.js";
-import type { RuntimeConfig } from "./config.js";
 import { AdminAttemptPage } from "./pages/AdminAttemptPage.js";
 import { AdminAttemptsPage } from "./pages/AdminAttemptsPage.js";
 import { AdminAuditPage } from "./pages/AdminAuditPage.js";
@@ -17,9 +16,9 @@ import { GraderHomePage } from "./pages/GraderHomePage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { SubmittedPage } from "./pages/SubmittedPage.js";
 
-export function App(props: { config: RuntimeConfig }) {
+export function App() {
   return (
-    <AuthProvider config={props.config}>
+    <AuthProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage userRole="candidate" />} />

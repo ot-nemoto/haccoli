@@ -1,59 +1,122 @@
-import { getUserBySub } from "@haccoli/core";
-import type { Role } from "@haccoli/shared";
-import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
+import { timingSafeEqual } from "node:crypto";
+import { getUserBySub, type UserProfile } from "@haccoli/core";
+import { REQUEST_HEADER, type Role, SESSION_COOKIE } from "@haccoli/shared";
 import type { Context, MiddlewareHandler } from "hono";
-import type { ApiDeps } from "./deps.js";
-import { forbidden, notFound, unauthorized } from "./errors.js";
+import { deleteCookie, getCookie } from "hono/cookie";
+import type { BaseApiDeps } from "./deps.js";
+import { ApiError, forbidden, notFound, unauthorized } from "./errors.js";
 
 /** 認可済みの利用者。プロフィールは DynamoDB を正とする（docs/design.md §4.3） */
 export interface AuthUser {
   sub: string;
   name: string;
-  /** トークンのグループと DynamoDB の roles の両方にあるロール（§14.3） */
+  /** ログイン時のグループと DynamoDB の roles の両方にあるロール（§14.3・§17.5） */
   roles: Role[];
 }
 
 export interface AppEnv {
-  Bindings: { event: APIGatewayProxyEventV2WithJWTAuthorizer };
   Variables: { user: AuthUser };
 }
 
-/**
- * HTTP API の JWT オーソライザーはクレームの配列を "[a b]" 形式の文字列に変換して渡すため、
- * 配列・文字列の両方を受け付ける。
- */
-export function parseGroups(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String);
-  if (typeof raw !== "string") return [];
-  return raw
-    .replace(/^\[|\]$/g, "")
-    .split(/[\s,]+/)
-    .filter(Boolean);
+/** CloudFront がオリジンへの要求に付ける秘密のヘッダー（§17.4） */
+export const ORIGIN_HEADER = "X-Haccoli-Origin";
+
+/** ログインの API。Cookie のセッションを求めない（§17.2） */
+export const AUTH_PATH_PREFIX = "/api/auth/";
+
+/** セッションの Cookie の属性（§17.4）。Max-Age・Expires を付けない（ブラウザを閉じたら消える） */
+export const SESSION_COOKIE_OPTIONS = {
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  sameSite: "Strict",
+} as const;
+
+/** 使えないセッションの Cookie を消す（ブラウザに残して送られ続けないように） */
+export const clearSessionCookie = (c: Context) =>
+  deleteCookie(c, SESSION_COOKIE, SESSION_COOKIE_OPTIONS);
+
+export const sessionExpired = () =>
+  new ApiError(
+    401,
+    "SESSION_EXPIRED",
+    "ログインの有効期限が切れました。再度ログインしてください。",
+  );
+
+export const accountUnavailable = () =>
+  new ApiError(
+    401,
+    "ACCOUNT_UNAVAILABLE",
+    "このアカウントは使えません。管理者に確認してください。",
+  );
+
+function sameSecret(actual: string | undefined, expected: string): boolean {
+  if (!actual) return false;
+  const a = Buffer.from(actual);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function claimsOf(c: Context<AppEnv>): Record<string, unknown> | undefined {
-  return c.env?.event?.requestContext?.authorizer?.jwt?.claims;
-}
-
 /**
- * 全 API 共通の認証。署名・有効期限・client_id は API Gateway の JWT オーソライザーで検証済み。
- * ここでは以下を確認する。
- * - アクセストークンであること（ID トークンでの呼び出しは受け付けない）
- * - DynamoDB に登録済みで無効化されていないこと（無効化後も最長 60 分残るトークンを拒否する）
- * - Cognito グループと DynamoDB の roles の両方にあるロールを 1 つ以上持つこと（§14.3）。
- *   付与は次にトークンが発行されたときから、削除は DynamoDB を変えた時点で有効になる
+ * CloudFront を通った要求だけを受け付ける（§17.4）。API Gateway の既定エンドポイント（execute-api）に
+ * 直接来た要求には秘密のヘッダーが無いため 403 にする。ログインの API も含め、すべての要求で確かめる
  */
-export function authenticate(deps: Pick<ApiDeps, "ddb" | "tableName">): MiddlewareHandler<AppEnv> {
+export function requireOrigin(secret: string): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const claims = claimsOf(c);
-    const sub = claims?.sub;
-    if (typeof sub !== "string" || !sub || claims?.token_use !== "access") throw unauthorized();
+    if (!sameSecret(c.req.header(ORIGIN_HEADER), secret)) throw forbidden();
+    await next();
+  };
+}
 
-    const profile = await getUserBySub(deps, sub);
-    if (!profile || profile.disabled) throw forbidden();
-    const groups = parseGroups(claims["cognito:groups"]);
-    const roles = profile.roles.filter((r) => groups.includes(r));
-    if (roles.length === 0) throw forbidden();
+/**
+ * CSRF の対策（§17.6）。GET・HEAD 以外の要求には、ログインの API も含めて独自のヘッダーを求める。
+ * 独自のヘッダーは、ほかのオリジンからは CORS の事前確認なしに付けられず、API は CORS を許していない
+ */
+export function requireRequestHeader(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const method = c.req.method;
+    if (method !== "GET" && method !== "HEAD" && c.req.header(REQUEST_HEADER) !== "1") {
+      throw forbidden();
+    }
+    await next();
+  };
+}
+
+export const sessionIdOf = (c: Context) => getCookie(c, SESSION_COOKIE);
+
+/** ログイン時のグループと DynamoDB の roles の両方にあるロール（§14.3） */
+export function effectiveRoles(profile: UserProfile, groups: readonly string[]): Role[] {
+  return profile.roles.filter((r) => groups.includes(r));
+}
+
+/**
+ * 全 API 共通の認証（§17.5）。ログインの API（/api/auth/*）を除き、次を確かめる。
+ * - Cookie のセッションがあること（Cookie が無ければ 401 UNAUTHORIZED）。セッションが無い・期限（ログインから
+ *   8 時間）を過ぎていれば、Cookie を消して 401（SESSION_EXPIRED。画面は期限切れを知らせる）
+ * - DynamoDB に登録済みで無効化されていないこと、ログイン時のグループと roles の両方にあるロールを
+ *   1 つ以上持つこと。そろわなければセッションと Cookie を消して 401（ACCOUNT_UNAVAILABLE）。
+ *   ロールの付与は次のログインから、削除・無効化は DynamoDB を変えた時点で有効になる
+ */
+export function authenticate(
+  deps: Pick<BaseApiDeps, "ddb" | "tableName" | "sessions">,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (c.req.path.startsWith(AUTH_PATH_PREFIX)) return next();
+    const id = sessionIdOf(c);
+    if (!id) throw unauthorized();
+    const session = await deps.sessions.get(id);
+    if (!session) {
+      clearSessionCookie(c);
+      throw sessionExpired();
+    }
+
+    const profile = await getUserBySub(deps, session.sub);
+    const roles = profile && !profile.disabled ? effectiveRoles(profile, session.groups) : [];
+    if (!profile || roles.length === 0) {
+      await deps.sessions.delete(id);
+      clearSessionCookie(c);
+      throw accountUnavailable();
+    }
 
     c.set("user", { sub: profile.sub, name: profile.name, roles });
     await next();

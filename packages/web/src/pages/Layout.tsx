@@ -11,7 +11,7 @@ export interface NavItem {
 }
 
 export function Layout(props: { userRole: ScreenRole; nav?: NavItem[]; children: ReactNode }) {
-  const { session, signOut } = useAuth();
+  const { me, signOut } = useAuth();
   const navigate = useNavigate();
   const routes = ROLE_ROUTES[props.userRole];
   return (
@@ -30,7 +30,7 @@ export function Layout(props: { userRole: ScreenRole; nav?: NavItem[]; children:
           )}
         </span>
         <span>
-          {session?.user.name} さん{" "}
+          {me?.name} さん{" "}
           <button
             type="button"
             className="link"

@@ -28,6 +28,8 @@ export class Data extends Construct {
         { indexName: "GSI1", partitionKey: key("GSI1PK"), sortKey: key("GSI1SK") },
         { indexName: "GSI2", partitionKey: key("GSI2PK"), sortKey: key("GSI2SK") },
       ],
+      // ログインのセッション（docs/design.md §17.3）を期限で消す。ほかのアイテムは ttl を持たない
+      timeToLiveAttribute: "ttl",
     });
 
     this.auditTable = new dynamodb.TableV2(this, "AuditTable", {

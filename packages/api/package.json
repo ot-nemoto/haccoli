@@ -13,6 +13,7 @@
     "@aws-sdk/lib-dynamodb": "^3.1172.0",
     "@haccoli/core": "*",
     "@haccoli/shared": "*",
+    "aws-jwt-verify": "^5.2.1",
     "hono": "^4.13.19"
   },
   "devDependencies": {
