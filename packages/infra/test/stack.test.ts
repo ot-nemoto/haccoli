@@ -121,7 +121,11 @@ function statementsOf(policyPrefix: string) {
   expect(Object.keys(policies).length).toBeGreaterThan(0);
   return Object.values(policies).flatMap(
     (p) =>
-      p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown; Condition?: unknown }[],
+      p.Properties.PolicyDocument.Statement as {
+        Action: string | string[];
+        Resource: unknown;
+        Condition?: unknown;
+      }[],
   );
 }
 const actionsOf = (statements: { Action: string | string[] }[]) =>
