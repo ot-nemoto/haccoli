@@ -153,8 +153,11 @@ test.describe
     test("画面を開いたまま 8 時間を過ぎてから画面を移ると、ログイン画面にとどまる（リダイレクトを繰り返さない。#94）", async ({
       browser,
     }) => {
-      await using s = await open(browser, f.candidate.session, "/exam");
+      // 受験の画面を開き、一覧（/exam）へ移る。開いている画面と違う画面へ移らないと、画面のガードを通らない。
+      // 一覧から開くと、受験の数（前のテストの結果）によって受験の画面へ移るかどうかが変わるため、受験の画面から始める
+      await using s = await open(browser, f.candidate.session, `/exam/${f.attemptId}`);
       await expect(s.page.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      expect(new URL(s.page.url()).pathname).toBe(`/exam/${f.attemptId}`);
       // 画面の時計だけを 8 時間すすめる（セッションはメモリに残ったまま、更新もできない）
       await s.page.clock.install();
       await s.page.clock.setSystemTime(Date.now() + 8 * 60 * 60 * 1000 + 60_000);
