@@ -161,18 +161,18 @@ sequenceDiagram
 
 ### 4.2 設定方針
 
-| 項目                           | 設定                                                                                                                                                                                                                                                                                                                                               | 意図                                                                                                                                                                                                          |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| セルフサインアップ             | 無効（`AllowAdminCreateUserOnly`）                                                                                                                                                                                                                                                                                                                 | 事前登録者のみ                                                                                                                                                                                                |
-| ユーザー名                     | email（小文字正規化）                                                                                                                                                                                                                                                                                                                              |                                                                                                                                                                                                               |
-| 登録時（CLI）                  | `AdminCreateUser` + `email_verified=true` + `MessageAction=SUPPRESS` + グループ付与                                                                                                                                                                                                                                                                | Cognito の招待メール（仮パスワード）を送らない                                                                                                                                                                |
-| 認証方式                       | ファーストファクターは `EMAIL_OTP`（Cognito の仕様上 `PASSWORD` は無効化できないため、登録時に誰にも開示しないランダムパスワードを設定）。アプリクライアントは `ALLOW_USER_AUTH` のみ許可（CDK が必ず付ける `ALLOW_REFRESH_TOKEN_AUTH` を除く。リフレッシュトークンは、操作中のトークンの更新と、ログアウト時の失効に使う。§4.2 の Refresh Token） | 利用者がパスワードを知ることはなく、実質 OTP のみでログイン                                                                                                                                                   |
-| ユーザー存在エラー防止         | 有効                                                                                                                                                                                                                                                                                                                                               | 未登録メールの列挙を防ぐ（画面上は「登録済みならメールが届きます」）                                                                                                                                          |
-| トークン保存                   | メモリ or sessionStorage（localStorage 不可）                                                                                                                                                                                                                                                                                                      | ブラウザを閉じたら再ログイン＝OTP 必須                                                                                                                                                                        |
-| Refresh Token                  | 8 時間。画面は、アクセストークンの期限の 5 分前から（API を呼ぶ前に）更新し、401 なら 1 回だけ更新して呼び直す。同時の呼び出しでも更新は 1 回にまとめる。ログアウト時に `RevokeToken` で失効                                                                                                                                                       | 操作している間はログインを保ち、**ログインから 8 時間、またはブラウザ（タブ）を閉じたら OTP で再ログイン**（v1.4。以前は 60 分で固定だったが、課題の編集の途中で切れたため変えた）                            |
-| Access/ID Token 有効期限       | 60 分                                                                                                                                                                                                                                                                                                                                              | 受験期間は数日単位のため、候補者は複数回ログインして作業する前提。期限が近づいたらリフレッシュトークンで更新する（ログインから 8 時間まで）。更新できずに期限が切れたときは未保存入力を退避し再ログインを促す |
-| ログアウト後のアクセストークン | API Gateway の JWT オーソライザーは失効を確認しないため、**有効期限（最長 60 分）まで API に通る**。SPA は sessionStorage から破棄する。無効化（`*:disable`）したユーザーは API が DynamoDB を参照して即時拒否                                                                                                                                     | 許容する。厳密化が必要になれば `jti` の拒否リスト（DynamoDB・TTL）を API で照合                                                                                                                               |
-| 試行制限                       | Cognito 標準のレート制限。API はステージ全体で 200 rps / バースト 400（コスト上限）。送信元 IP 単位の制限は WAF のレートベースルール（prod で検討）                                                                                                                                                                                                | ブルートフォース・濫用対策。全体上限を低くしすぎると未認証リクエストだけで正規利用者が 429 になる                                                                                                             |
+| 項目                           | 設定                                                                                                                                                                                                                                                                                                                                               | 意図                                                                                                                                                                                                                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| セルフサインアップ             | 無効（`AllowAdminCreateUserOnly`）                                                                                                                                                                                                                                                                                                                 | 事前登録者のみ                                                                                                                                                                                                                                                                                        |
+| ユーザー名                     | email（小文字正規化）                                                                                                                                                                                                                                                                                                                              |                                                                                                                                                                                                                                                                                                       |
+| 登録時（CLI）                  | `AdminCreateUser` + `email_verified=true` + `MessageAction=SUPPRESS` + グループ付与                                                                                                                                                                                                                                                                | Cognito の招待メール（仮パスワード）を送らない                                                                                                                                                                                                                                                        |
+| 認証方式                       | ファーストファクターは `EMAIL_OTP`（Cognito の仕様上 `PASSWORD` は無効化できないため、登録時に誰にも開示しないランダムパスワードを設定）。アプリクライアントは `ALLOW_USER_AUTH` のみ許可（CDK が必ず付ける `ALLOW_REFRESH_TOKEN_AUTH` を除く。リフレッシュトークンは、操作中のトークンの更新と、ログアウト時の失効に使う。§4.2 の Refresh Token） | 利用者がパスワードを知ることはなく、実質 OTP のみでログイン                                                                                                                                                                                                                                           |
+| ユーザー存在エラー防止         | 有効                                                                                                                                                                                                                                                                                                                                               | 未登録メールの列挙を防ぐ（画面上は「登録済みならメールが届きます」）                                                                                                                                                                                                                                  |
+| トークン保存                   | メモリ or sessionStorage（localStorage 不可）                                                                                                                                                                                                                                                                                                      | ブラウザを閉じたら再ログイン＝OTP 必須                                                                                                                                                                                                                                                                |
+| Refresh Token                  | 8 時間。画面は、アクセストークンの期限の 5 分前から（API を呼ぶ前に）更新し、401 なら 1 回だけ更新して呼び直す。同時の呼び出しでも更新は 1 回にまとめる。ログアウト時に `RevokeToken` で失効                                                                                                                                                       | 操作している間はログインを保ち、**ログインから 8 時間、またはブラウザ（タブ）を閉じたら OTP で再ログイン**（v1.4。以前は 60 分で固定だったが、課題の編集の途中で切れたため変えた）。v1.5 で、要件を「ログインから 8 時間で再ログイン」に改めた（ブラウザを閉じたときの再ログインは保証しない。§17.1） |
+| Access/ID Token 有効期限       | 60 分                                                                                                                                                                                                                                                                                                                                              | 受験期間は数日単位のため、候補者は複数回ログインして作業する前提。期限が近づいたらリフレッシュトークンで更新する（ログインから 8 時間まで）。更新できずに期限が切れたときは未保存入力を退避し再ログインを促す                                                                                         |
+| ログアウト後のアクセストークン | API Gateway の JWT オーソライザーは失効を確認しないため、**有効期限（最長 60 分）まで API に通る**。SPA は sessionStorage から破棄する。無効化（`*:disable`）したユーザーは API が DynamoDB を参照して即時拒否                                                                                                                                     | 許容する。厳密化が必要になれば `jti` の拒否リスト（DynamoDB・TTL）を API で照合                                                                                                                                                                                                                       |
+| 試行制限                       | Cognito 標準のレート制限。API はステージ全体で 200 rps / バースト 400（コスト上限）。送信元 IP 単位の制限は WAF のレートベースルール（prod で検討）                                                                                                                                                                                                | ブルートフォース・濫用対策。全体上限を低くしすぎると未認証リクエストだけで正規利用者が 429 になる                                                                                                                                                                                                     |
 
 ### 4.3 認可
 
@@ -281,17 +281,18 @@ erDiagram
   ASSIGNMENT ||--o| GRADE : "採点結果"
 ```
 
-| エンティティ         | PK                    | SK                                          | 主な属性                                                                                                                                                                                                      | GSI                                                                                 |
-| -------------------- | --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| User                 | `USER#<sub>`          | `PROFILE`                                   | email, name, roles（`Role[]`。移行前の `role` のみのアイテムは `[role]` として読む。§14.2）, disabled, createdAt                                                                                              | GSI1: `EMAIL#<email>` / `USER`                                                      |
-| Exam                 | `EXAM#<examId>`       | `META`                                      | title, latestVersion（管理画面で作成し未公開の課題には無い）, updatedAt                                                                                                                                       |                                                                                     |
-| ExamVersion          | `EXAM#<examId>`       | `V#<version>`（6 桁 0 埋め。例 `V#000001`） | version, title, 課題定義全体（definition。intro, sections[]〈見出し・説明文・questions[]〉。本文含む。§16）, publishedAt                                                                                      |                                                                                     |
-| Attempt（受験）      | `ATTEMPT#<attemptId>` | `META`                                      | candidateSub, **candidateName**・examTitle（非正規化）, examId, examVersion, status, issuedAt, **deadlineAt**, startedAt, submittedAt, expiredAt, canceledAt, gradedAt, assignmentCount（採点者の割り当て数） | GSI1: `CAND#<sub>` / `ATTEMPT#<issuedAt>`、GSI2: `STATUS#<status>` / `<deadlineAt>` |
-| Answer               | `ATTEMPT#<attemptId>` | `ANS#<qid>`                                 | qid, content（§5.1）, updatedAt, version（楽観ロック）                                                                                                                                                        |                                                                                     |
-| Assignment           | `ATTEMPT#<attemptId>` | `ASSIGN#<graderSub>`                        | graderName, candidateName・examTitle（非正規化）, assignedAt, status(ASSIGNED/DRAFT/DONE), finalizedAt                                                                                                        | GSI1: `GRADER#<sub>` / `ASSIGN#<assignedAt>`                                        |
-| Grade                | `ATTEMPT#<attemptId>` | `GRADE#<graderSub>`                         | items: {qid: {level?, comment?}}（Step 10 より前は `score`）, overallComment, version（楽観ロック）, updatedAt, finalizedAt                                                                                   |                                                                                     |
-| ExamDraft（Phase 2） | `EXAM#<examId>`       | `DRAFT`                                     | 編集中の課題定義, version（楽観ロック）, baseVersion（元にした公開版）, publishedVersion, updatedAt, updatedBy（§14.5）                                                                                       |                                                                                     |
-| AuditLog（Phase 2）  | `AUDIT#<yyyymm>`      | `<timestamp>#<uuid>`                        | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                                                                                                |                                                                                     |
+| エンティティ         | PK                        | SK                                          | 主な属性                                                                                                                                                                                                      | GSI                                                                                 |
+| -------------------- | ------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| User                 | `USER#<sub>`              | `PROFILE`                                   | email, name, roles（`Role[]`。移行前の `role` のみのアイテムは `[role]` として読む。§14.2）, disabled, createdAt                                                                                              | GSI1: `EMAIL#<email>` / `USER`                                                      |
+| Exam                 | `EXAM#<examId>`           | `META`                                      | title, latestVersion（管理画面で作成し未公開の課題には無い）, updatedAt                                                                                                                                       |                                                                                     |
+| ExamVersion          | `EXAM#<examId>`           | `V#<version>`（6 桁 0 埋め。例 `V#000001`） | version, title, 課題定義全体（definition。intro, sections[]〈見出し・説明文・questions[]〉。本文含む。§16）, publishedAt                                                                                      |                                                                                     |
+| Attempt（受験）      | `ATTEMPT#<attemptId>`     | `META`                                      | candidateSub, **candidateName**・examTitle（非正規化）, examId, examVersion, status, issuedAt, **deadlineAt**, startedAt, submittedAt, expiredAt, canceledAt, gradedAt, assignmentCount（採点者の割り当て数） | GSI1: `CAND#<sub>` / `ATTEMPT#<issuedAt>`、GSI2: `STATUS#<status>` / `<deadlineAt>` |
+| Answer               | `ATTEMPT#<attemptId>`     | `ANS#<qid>`                                 | qid, content（§5.1）, updatedAt, version（楽観ロック）                                                                                                                                                        |                                                                                     |
+| Assignment           | `ATTEMPT#<attemptId>`     | `ASSIGN#<graderSub>`                        | graderName, candidateName・examTitle（非正規化）, assignedAt, status(ASSIGNED/DRAFT/DONE), finalizedAt                                                                                                        | GSI1: `GRADER#<sub>` / `ASSIGN#<assignedAt>`                                        |
+| Grade                | `ATTEMPT#<attemptId>`     | `GRADE#<graderSub>`                         | items: {qid: {level?, comment?}}（Step 10 より前は `score`）, overallComment, version（楽観ロック）, updatedAt, finalizedAt                                                                                   |                                                                                     |
+| ExamDraft（Phase 2） | `EXAM#<examId>`           | `DRAFT`                                     | 編集中の課題定義, version（楽観ロック）, baseVersion（元にした公開版）, publishedVersion, updatedAt, updatedBy（§14.5）                                                                                       |                                                                                     |
+| Session（Step 12）   | `SESSION#<ID の SHA-256>` | `SESSION`                                   | sub, groups, loginAt, expiresAt, ttl（DynamoDB の TTL で消す。§17.3）                                                                                                                                         |                                                                                     |
+| AuditLog（Phase 2）  | `AUDIT#<yyyymm>`          | `<timestamp>#<uuid>`                        | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                                                                                                |                                                                                     |
 
 - 受験 1 件に回答・割り当て・採点を同一 PK でぶら下げ、1 クエリで全体を取得
 - 監査ログ（AuditLog）だけは別のテーブル（`haccoli-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
@@ -928,7 +929,7 @@ Step 7 だけでも、CLI の操作に監査ログが付く。Step 8 までで�
 - **ブラウザの中でログインを共有する。** 新しいタブでも、ログインしたまま画面を開ける（今は、タブごとにログインし直している）
 - **1 回のログインで、持っているロールの画面をすべて使える。** 採点者と管理者を兼ねる人は、どちらのログイン画面から入っても、採点の画面と管理の画面の両方を使える（§14.2 の「画面ごとにログイン」をやめる）。候補者は他のロールを兼ねない（今どおり）
 - **ログインから 8 時間で、必ず再ログインにする**（サーバー側で守る）。操作の有無で延ばしたり縮めたりはしない（今と同じ上限。放置による短い打ち切りは設けない）
-- Cookie はブラウザを閉じたら消えるもの（セッション Cookie）にする。ただし、ブラウザの「前回開いていたページを開く」設定では残ることがあるため、「ブラウザを閉じたら必ず再ログイン」は保証しない（v1.5 で要件を「ログインから 8 時間で再ログイン」に改めた。§4.2）
+- Cookie はブラウザを閉じたら消えるもの（セッション Cookie）にする。ただし、ブラウザの「前回開いていたページを開く」設定では残ることがあるため、「ブラウザを閉じたら必ず再ログイン」は保証しない（v1.5 で要件を「ログインから 8 時間で再ログイン」に改めた。§4.2 の Refresh Token の行にも書いた）
 - 利用者・パスコードのメール・ロール（グループ）は、今どおり Cognito で管理する（認証は自前で実装しない。§3.1）。変えるのは「誰が Cognito と話し、何を画面に渡すか」だけ
 - 管理 CLI（スーパー管理者）は、今どおり IAM で動き、影響を受けない
 
@@ -961,13 +962,14 @@ sequenceDiagram
 
 - `POST /api/auth/start`：メールアドレス（小文字に正規化）で `InitiateAuth` を呼び、Cognito の `Session`（チャレンジ）を返す。未登録のメールアドレスでも同じ応答にする（Cognito のユーザー存在エラー防止に合わせる。§4.2）
 - `POST /api/auth/verify`：パスコードで `RespondToAuthChallenge` を呼ぶ。成功したら
-  1. ID トークンを検証し（署名・発行者・`client_id`。`aws-jwt-verify`）、`sub` と `cognito:groups` を取る
+  1. ID トークンを検証し（署名・発行者・`aud`〈クライアント ID〉・`token_use=id`。`aws-jwt-verify`）、`sub` と `cognito:groups` を取る
   2. DynamoDB の利用者を読み、無効化されていないこと、`screen`（ログインした画面のロール）が「グループと `roles` の両方にあるロール」（§14.3）に入っていることを確かめる。そろわなければセッションを作らず 403（今の「ロールとログイン画面が合わなければ拒否」と同じ）
-  3. セッションを作り（§17.3）、`Set-Cookie` で返す。応答の本文は `/me` と同じ（`sub`・氏名・`roles`）
+  3. 要求に Cookie のセッションが付いていれば、そのセッションを消す（同じブラウザでログインし直したとき、前のセッションをサーバー側に残さない）。そのうえで新しいセッションを作り（§17.3）、`Set-Cookie` で返す。応答の本文は `/me` と同じ（`sub`・氏名・`roles`）
   4. Cognito のリフレッシュトークンをすぐに失効させる（`RevokeToken`）。トークンはサーバー側でも保存しない（ログインの本人確認にだけ使う）。8 時間の上限はセッションで守る
 - パスコードの誤り・期限切れは、今どおり Cognito の応答をそのまま画面の文言にする（再送・入力のやり直し）
 - ログインの API（`/api/auth/*`）は認証の前に通す（Cookie を求めない）。候補者・採点者の API の Lambda に置く（`/me` と同じ）。`InitiateAuth`・`RespondToAuthChallenge`・`RevokeToken` は公開クライアントの API のため、IAM の権限は足さない
 - 試行の制限は、今どおり Cognito のレート制限と API 全体の上限（§4.2）。Cognito への呼び出しが Lambda からになるため、送信元 IP ごとの制限は WAF のレートベースルール（CloudFront。prod で検討）で行う
+- ログインの API は Cookie なしで通るため、API Gateway の既定エンドポイント（execute-api）に直接送られると、CloudFront の WAF を通らずに呼べる。そこで Step 12-1 で、**CloudFront を通った要求だけを受け付ける**ようにする（§17.4）
 
 ### 17.3 セッション
 
@@ -988,6 +990,7 @@ sequenceDiagram
   - 付与：グループはログイン時に読むため、**次にログインしたときから**有効（今の「次にトークンが発行されたときから」に当たる）
   - 削除・無効化：DynamoDB の `roles`・`disabled` を毎回確かめるため、**即時に無効**
 - 同じ人が複数のブラウザでログインしたときは、それぞれ別のセッションになる（ほかのセッションは消さない）
+- 管理者 API の `Scan`（利用者・課題の一覧、採点結果の CSV、最後の管理者の確認）は、`PK`・`SK` の形で絞っており、セッションのアイテムは結果に混ざらない（実装で、各 Scan のフィルタがセッションを除くことを確かめ、足りなければ絞り込みを足す）。ただし Scan で読む量はセッションの分だけ増える（TTL で消えるまでの、8 時間＋削除の遅れの分）
 
 ### 17.4 Cookie
 
@@ -995,15 +998,18 @@ sequenceDiagram
   - `Max-Age`・`Expires` を付けない（ブラウザを閉じたら消える）
   - `__Host-` を付け、`Domain` を付けない（今のドメインだけに送る。CloudFront の既定ドメイン `*.cloudfront.net` は Public Suffix List に載っており、ほかの配信には送られない）
 - API は CloudFront の `/api/*` から同じオリジンで呼んでいるため、Cookie はそのまま付く（CORS は今どおり不要）。CloudFront の `/api/*` は、今どおりすべてのビューアーのヘッダー（Cookie を含む）を転送し、キャッシュしない
-- API Gateway の既定エンドポイント（execute-api）に直接来た要求には Cookie が付かない（ブラウザが送らない）ため、認証を通らない（§10 の既知の制約は、認証の面では今と同じく迂回にならない）
+- **CloudFront を通った要求だけを受け付ける。** CloudFront の `/api/*` のオリジンに秘密のヘッダー（`X-Haccoli-Origin`。値は CDK が Secrets Manager で 1 度だけ作る乱数で、デプロイのたびには変わらない）を付け、2 つの API の Lambda は、最初のミドルウェアでこのヘッダーを確かめる（無い・違えば 403）。ログインの API も含む
+  - CloudFront のオリジンは execute-api のドメインのため、既定エンドポイントは無効にできない（`disableExecuteApiEndpoint` は使えない）。秘密のヘッダーで塞ぐ
+  - これで §10 の既知の制約（execute-api に直接到達でき、CloudFront の WAF・セキュリティヘッダーが効かない）も解消する
+  - 値は Lambda の環境変数と CloudFront のオリジンの設定に入る（CloudFormation のテンプレートにも値が載るが、読めるのは AWS の権限を持つ人だけで、その人は API を直接呼べる。リポジトリ・GitHub には置かない）。値を替えるときは、シークレットを作り直し、両方を同じデプロイで替える
 
 ### 17.5 API の認証・認可
 
 - API Gateway の JWT オーソライザーをやめ、Lambda のミドルウェア（`authenticate`）で Cookie を確かめる。認可の Lambda は足さない（候補者・採点者の API と管理者 API の 2 つの Lambda が、同じミドルウェアを使う）
 - `authenticate` が確かめること
   1. Cookie のセッション ID の SHA-256 でセッションを読む（`GetItem`）。無い・`expiresAt` を過ぎていれば 401
-  2. 利用者を読み、無効化されていれば 403（今どおり）
-  3. ロールは「セッションの `groups` と DynamoDB の `roles` の両方にあるもの」（今のトークンのグループをセッションの `groups` に置き換える。§14.3）。1 つも無ければ 403
+  2. 利用者を読み、無効化されていれば、セッションを消して 401（`ACCOUNT_UNAVAILABLE`。§17.8）
+  3. ロールは「セッションの `groups` と DynamoDB の `roles` の両方にあるもの」（今のトークンのグループをセッションの `groups` に置き換える。§14.3）。1 つも無ければ、セッションを消して 401（`ACCOUNT_UNAVAILABLE`）
 - 1 回の呼び出しで読むのは、セッションと利用者の 2 件（今は利用者の 1 件）
 - ルート単位の認可（`requireRole`）・リソース単位の認可（§4.3）は今どおり
 - ログアウトしたセッションは、その時点で使えなくなる（今は、ログアウト後もアクセストークンが最長 60 分 API に通る。§4.2）
@@ -1011,7 +1017,7 @@ sequenceDiagram
 ### 17.6 CSRF の対策
 
 - Cookie は `SameSite=Strict` のため、ほかのサイトから送られた要求には付かない
-- 加えて、`GET`・`HEAD` 以外の要求には独自のヘッダー `X-Haccoli-Request: 1` を求める（無ければ 403）。独自のヘッダーは、ほかのオリジンからは CORS の事前確認なしには付けられず、API は CORS を許していないため送れない
+- 加えて、`GET`・`HEAD` 以外の要求には、**ログインの API（`/api/auth/*`）を含めてすべて**、独自のヘッダー `X-Haccoli-Request: 1` を求める（無ければ 403）。ログインの API にも求めるのは、ほかのサイトから攻撃者のパスコードで被害者のブラウザにログインさせる攻撃（ログイン CSRF）を防ぐため（`SameSite` は Cookie を送るのを止めるが、応答の `Set-Cookie` の保存は止めない）。独自のヘッダーは、ほかのオリジンからは CORS の事前確認なしには付けられず、API は CORS を許していないため送れない
 - `GET` で状態を変える API は作らない（今も無い。ダウンロード用の署名付き URL の発行は読み取り）
 
 ### 17.7 ログアウト
@@ -1023,6 +1029,7 @@ sequenceDiagram
 
 - トークンを扱う処理（`session.ts` のトークン、`cognito.ts`、`tokenFlow.ts`、トークンの更新）をやめる。画面は Cognito を直接呼ばない
 - 起動時に `GET /api/me` を呼び、200 ならログイン中（`roles` を持つ）、401 なら未ログイン
+- 利用者が無効化された・ロールがすべて外れたときは、`authenticate` がそのセッションを消して 401 を返す（コード `ACCOUNT_UNAVAILABLE`。期限切れ・ログアウトは `UNAUTHORIZED`）。画面はどちらも未ログインとして扱い、ログイン画面へ移る。`ACCOUNT_UNAVAILABLE` のときは「このアカウントは使えません。管理者に確認してください」を出す（403 で返すと、セッションが 8 時間残り、ガードとログイン画面の間で行き来を繰り返すおそれがあるため。#94）
 - 画面のガード（`RequireRole`）は、`/me` の `roles` に画面のロールがあれば通す。無ければその画面のログイン画面へ送る。採点者だけの人が管理画面を開いたときなどは、ログイン画面に「このアカウントでは使えません」と出し、別のアカウントでログインできるようにする
 - ログイン画面は今どおり 3 つ（`/login`・`/grader/login`・`/admin/login`）。ログインした画面のロールを持たなければ拒否する（§17.2）。すでにその画面のロールでログインしていれば、元の画面へ戻す
 - API が 401 を返したら（8 時間を過ぎた・ログアウトした・セッションが消えた）、今どおり入力途中の回答をタブに一時保存し（§7.2）、「ログインの有効期限が切れました」を出してログイン画面へ移る
@@ -1034,19 +1041,22 @@ sequenceDiagram
 
 - CSP の `connect-src` から Cognito を外す（`'self'` と提出ファイルの S3 だけにする）
 - API Gateway：ルートからオーソライザーを外す。`/api/admin/{proxy+}` と `/api/{proxy+}` の 2 つのルートは今どおり
+- CloudFront：`/api/*` のオリジンに秘密のヘッダー（§17.4）を付ける。値は Secrets Manager のシークレット（CDK が作る。月 0.4 USD 程度）から入れる
 - Cognito のアプリクライアント：`ALLOW_USER_AUTH` と `ALLOW_REFRESH_TOKEN_AUTH`（失効に使う）は今どおり。トークンの期限（アクセス・ID 60 分、リフレッシュ 8 時間）は変えない（サーバー側でログインの確認にだけ使い、すぐに失効させる）
 - DynamoDB：`haccoli` テーブルの TTL を有効にする（属性 `ttl`）。候補者・採点者の API の Lambda に、セッションの `PutItem`・`DeleteItem` を許す（今の業務データのアイテムへの権限の範囲で足りるかを、実装で確かめる）。管理者 API の Lambda は、セッションの `GetItem` だけを使う
 
 ### 17.10 テスト
 
-- UT（API）：ログインの API（Cognito はモック。チャレンジ・成功・パスコードの誤り・無効化された利用者・ロールの不一致）、`authenticate`（Cookie なし・期限切れ・ロールの共通部分）、CSRF のヘッダー、ログアウト
+- UT（API）：ログインの API（Cognito はモック。チャレンジ・成功・パスコードの誤り・無効化された利用者・ロールの不一致・ログインし直したときの前のセッションの削除）、`authenticate`（Cookie なし・期限切れ・ロールの共通部分・無効化でセッションを消す）、CSRF のヘッダー、CloudFront の秘密のヘッダー、ログアウト
 - UT（インフラ）：オーソライザーが無いこと、TTL、CSP の `connect-src`
 - E2E：パスコードのログインは今どおり経ない。テストの仕組みが IAM でセッションをテーブルに作り（core の関数）、ブラウザに Cookie を入れて画面を開く。次のことを確かめる
   - 新しいタブ（同じブラウザの別のページ）でもログインしたまま開ける
   - 採点者と管理者を兼ねる人が、1 回のログインで両方の画面を使える
   - ログアウトすると、セッションが消え、同じ Cookie で API に通らない
   - 8 時間を過ぎたセッションでは、ログイン画面に移る（テストの仕組みが `expiresAt` を過去にしたセッションを作る）
-  - 書き込みの要求に独自のヘッダーが無ければ 403
+  - 書き込みの要求（ログインの API を含む）に独自のヘッダーが無ければ 403
+  - CloudFront を通らない要求（execute-api への直接の要求）は 403
+  - 無効化した利用者のセッションでは、ログイン画面に移り、「このアカウントは使えません」が出る
   - sessionStorage・localStorage にログインの情報が無く、Cookie が HttpOnly（今の「localStorage を使わない」テストを置き換える）
 - 今のトークンの更新・8 時間を過ぎたときのテスト（§4.2 v1.4・#94）は、セッションの形に合わせて書き換える
 
@@ -1057,6 +1067,6 @@ sequenceDiagram
 
 ### 17.12 実装の段階（Step 12）
 
-1. **Step 12-1（BFF＋Cookie）**：ログインの API・セッション・`authenticate`・CSRF・ログアウト、インフラ（オーソライザーを外す・TTL・CSP・実行時の設定）、画面、E2E
+1. **Step 12-1（BFF＋Cookie）**：ログインの API・セッション・`authenticate`・CSRF・CloudFront の秘密のヘッダー・ログアウト、インフラ（オーソライザーを外す・秘密のヘッダー・TTL・CSP・実行時の設定）、画面、E2E
 
 API の認証（オーソライザー）と画面のログインは同時に変わり、片方だけをデプロイすると dev で使えなくなるため、1 つの段階（1 つの PR）で入れる。PR の中は、API・インフラ・画面・E2E の順にコミットを分ける。設計書の既存の節（§3.2・§4・§7・§10・§14.2）は、実装の PR で、変わった後の形に書き直す。
