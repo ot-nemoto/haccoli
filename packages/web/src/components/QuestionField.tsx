@@ -37,8 +37,9 @@ export function QuestionField(props: {
   field: FieldState;
   readOnly: boolean;
   /**
-   * 課題のプレビュー（docs/design.md §14.5）で使う。記述問題のタブを、読み取り専用の「原文」ではなく、
-   * 候補者と同じ「編集」にする（入力はできないまま）。変わるのはタブの名前だけ
+   * 課題のプレビュー（docs/design.md §14.5）で使う。readOnly と合わせて使い、回答はできないまま、
+   * 候補者が回答する画面と同じ見た目で出す（記述問題の「編集」のタブ、ファイルの選択欄〈押せない〉と
+   * 注意書き、保存状態の「未回答」）
    */
   asCandidatePreview?: boolean;
   onChange: (content: AnswerContent) => void;
@@ -46,6 +47,7 @@ export function QuestionField(props: {
   onReload: () => void;
 }) {
   const { question: q, field } = props;
+  const preview = props.asCandidatePreview === true;
   return (
     <section className="question" id={`q-${q.qid}`} aria-label={props.label}>
       <h3 className="question-number">{props.label}</h3>
@@ -55,7 +57,7 @@ export function QuestionField(props: {
           value={field.content.text}
           maxLength={q.maxLength}
           readOnly={props.readOnly}
-          sourceTab={props.readOnly && !props.asCandidatePreview ? "原文" : "編集"}
+          sourceTab={props.readOnly && !preview ? "原文" : "編集"}
           label={`${props.label} の回答`}
           onChange={(text) => props.onChange({ text })}
         />
@@ -95,11 +97,12 @@ export function QuestionField(props: {
           value={field.content}
           maxSizeMB={q.file.maxSizeMB}
           readOnly={props.readOnly}
+          preview={preview}
           uploading={field.uploading}
           onSelect={props.onUpload}
         />
       )}
-      {!props.readOnly && <SaveStatus field={field} onReload={props.onReload} />}
+      {(!props.readOnly || preview) && <SaveStatus field={field} onReload={props.onReload} />}
     </section>
   );
 }
@@ -190,6 +193,8 @@ function FileAnswerField(props: {
   value: FileAnswer;
   maxSizeMB: number;
   readOnly: boolean;
+  /** 課題のプレビュー。選択欄と注意書きを、押せない状態で出す */
+  preview: boolean;
   uploading?: number;
   onSelect: (file: File) => void;
 }) {
@@ -211,7 +216,7 @@ function FileAnswerField(props: {
       ) : (
         <p className="muted">まだファイルを提出していません。</p>
       )}
-      {!props.readOnly && (
+      {(!props.readOnly || props.preview) && (
         <>
           <label className="file-select">
             {v.fileKey ? "別のファイルに差し替える" : "zip ファイルを選択"}（{props.maxSizeMB}MB
@@ -219,7 +224,7 @@ function FileAnswerField(props: {
             <input
               type="file"
               accept=".zip,application/zip"
-              disabled={busy}
+              disabled={busy || props.readOnly}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
