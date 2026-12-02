@@ -314,8 +314,8 @@ function UserRow(props: {
 }) {
   const { user } = props;
   const api = useApi();
-  const { session } = useAuth();
-  const self = session?.user.sub === user.sub;
+  const { me } = useAuth();
+  const self = me?.sub === user.sub;
   const staff = !user.roles.includes("candidate");
   const [mode, setMode] = useState<Mode>({ kind: "view" });
   const [busy, setBusy] = useState(false);

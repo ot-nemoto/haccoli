@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeReturnPath } from "./roles.js";
+import { safeReturnPath, screenOfPath } from "./roles.js";
 
 describe("safeReturnPath", () => {
   it.each([
@@ -26,5 +26,19 @@ describe("safeReturnPath（管理者）", () => {
     ["/exam/abc", "/admin"],
   ])("%j → %s", (from, expected) => {
     expect(safeReturnPath("admin", from)).toBe(expected);
+  });
+});
+
+describe("screenOfPath（401 のときに戻るログイン画面）", () => {
+  it.each([
+    ["/admin", "admin"],
+    ["/admin/users", "admin"],
+    ["/administrator", "candidate"],
+    ["/grader", "grader"],
+    ["/grader/abc", "grader"],
+    ["/exam/abc", "candidate"],
+    ["/", "candidate"],
+  ])("%s → %s", (path, expected) => {
+    expect(screenOfPath(path)).toBe(expected);
   });
 });
