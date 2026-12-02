@@ -72,6 +72,15 @@ export function isExpired(session: Session, now: number = Date.now()): boolean {
   return now >= session.expiresAt - 60_000;
 }
 
+/**
+ * 使えるセッション（アクセストークンが有効か、ログインから 8 時間以内で更新できる）。
+ * 画面のガード・ログイン画面・読み込み直しで同じ判定を使う（判定が食い違うと、ガードとログイン画面の間で
+ * リダイレクトが繰り返される。#94）
+ */
+export function isUsable(session: Session, now: number = Date.now()): boolean {
+  return !isExpired(session, now) || canRefresh(session, now);
+}
+
 export function saveSession(session: Session): void {
   sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 }
@@ -85,7 +94,7 @@ export function loadSession(): Session | undefined {
     if (!session.role || !Array.isArray(session.user?.roles)) return undefined;
     if (!session.user.roles.includes(session.role)) return undefined;
     // アクセストークンが切れていても、ログインから 8 時間以内なら次の呼び出しで更新する
-    return isExpired(session) && !canRefresh(session) ? undefined : session;
+    return isUsable(session) ? session : undefined;
   } catch {
     return undefined;
   }

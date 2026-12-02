@@ -4,6 +4,7 @@ import { ApiError } from "../api.js";
 import { useAuth, WrongRoleError } from "../auth/AuthContext.js";
 import { describeError, startEmailOtp, verifyEmailOtp } from "../auth/cognito.js";
 import { ROLE_ROUTES, type ScreenRole, safeReturnPath } from "../auth/roles.js";
+import { isUsable } from "../auth/session.js";
 
 type Step = { kind: "email" } | { kind: "code"; email: string; session: string };
 
@@ -21,7 +22,9 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  if (session?.role === props.userRole) {
+  // 使えないセッション（期限切れで更新もできない）では戻さず、ログインのフォームを出す。
+  // 戻すと、画面のガードがまたここへ送り、リダイレクトが繰り返される（#94）
+  if (session?.role === props.userRole && isUsable(session)) {
     return <Navigate to={returnTo} replace />;
   }
 
