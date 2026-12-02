@@ -130,6 +130,14 @@ test.describe
       ).toBeDisabled();
       await expect(page.getByText("保存していない変更があります")).toBeVisible();
 
+      // ファイル提出の問題を、セクション 2 の末尾に足す（2-2）
+      await s2.getByRole("combobox", { name: "回答形式", exact: true }).last().selectOption("file");
+      await s2.getByRole("button", { name: "問題を追加" }).click();
+      await page
+        .getByRole("region", { name: "2-2", exact: true })
+        .getByLabel("問題文（Markdown）")
+        .fill("作ったものを zip で提出してください。");
+
       await page.getByRole("button", { name: "下書きを保存" }).click();
       await expect(page.getByRole("status")).toHaveText("下書きを保存しました。");
       await expect(problems).toHaveCount(0);
@@ -175,6 +183,12 @@ test.describe
       await expect(q11.getByRole("button", { name: "編集", exact: true })).toBeVisible();
       await expect(q11.getByRole("button", { name: "原文" })).toHaveCount(0);
       await expect(q11.getByRole("textbox", { name: "1-1 の回答" })).not.toBeEditable();
+      await expect(q11).toContainText("未回答");
+      // ファイル提出の選択欄（押せない）とサイズの上限・注意書きも、候補者と同じに出る
+      const q22 = preview.getByRole("region", { name: "2-2", exact: true });
+      await expect(q22.getByLabel(/zip ファイルを選択（20MB\s*まで）/)).toBeDisabled();
+      await expect(q22).toContainText("秘密情報は含めないでください");
+      await expect(q22).toContainText("未回答");
       await expect(preview).toContainText("3 段階・コメント欄なし");
       await expect(preview).toContainText("5 段階・コメント欄あり");
       await expect(preview).not.toContainText("正解");
@@ -192,7 +206,7 @@ test.describe
       const v1 = await getExamVersion(ctx.deps, examId, 1);
       expect(v1?.sections.map((s) => [s.title, s.body, s.questions.map((q) => q.qid)])).toEqual([
         ["基本問題", "基本の **問題** です。", ["q1"]],
-        ["応用問題", undefined, ["q2"]],
+        ["応用問題", undefined, ["q2", "q3"]],
       ]);
       expect(v1?.sections[0]?.questions[0]).toMatchObject({
         type: "text",
@@ -205,6 +219,10 @@ test.describe
         evaluation: { scale: 5, comment: true },
       });
       expect(v1?.sections[1]?.questions[0]).not.toHaveProperty("rubric");
+      expect(v1?.sections[1]?.questions[1]).toMatchObject({
+        type: "file",
+        file: { maxSizeMB: 20 },
+      });
 
       await page.getByRole("link", { name: "課題の一覧へ" }).click();
       const row = page.getByRole("table", { name: "課題の一覧" }).getByRole("row").filter({
