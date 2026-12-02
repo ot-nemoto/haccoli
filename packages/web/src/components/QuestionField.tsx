@@ -37,8 +37,8 @@ export function QuestionField(props: {
   field: FieldState;
   readOnly: boolean;
   /**
-   * 課題のプレビュー（docs/design.md §14.5）。候補者が回答する画面と同じ見た目で出す（入力はできない）。
-   * 記述問題のタブを、読み取り専用の「原文」ではなく、候補者と同じ「編集」にする
+   * 課題のプレビュー（docs/design.md §14.5）で使う。記述問題のタブを、読み取り専用の「原文」ではなく、
+   * 候補者と同じ「編集」にする（入力はできないまま）。変わるのはタブの名前だけ
    */
   asCandidatePreview?: boolean;
   onChange: (content: AnswerContent) => void;
