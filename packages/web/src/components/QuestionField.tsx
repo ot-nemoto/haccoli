@@ -36,6 +36,11 @@ export function QuestionField(props: {
   question: CandidateQuestion;
   field: FieldState;
   readOnly: boolean;
+  /**
+   * 課題のプレビュー（docs/design.md §14.5）で使う。記述問題のタブを、読み取り専用の「原文」ではなく、
+   * 候補者と同じ「編集」にする（入力はできないまま）。変わるのはタブの名前だけ
+   */
+  asCandidatePreview?: boolean;
   onChange: (content: AnswerContent) => void;
   onUpload: (file: File) => void;
   onReload: () => void;
@@ -50,6 +55,7 @@ export function QuestionField(props: {
           value={field.content.text}
           maxLength={q.maxLength}
           readOnly={props.readOnly}
+          sourceTab={props.readOnly && !props.asCandidatePreview ? "原文" : "編集"}
           label={`${props.label} の回答`}
           onChange={(text) => props.onChange({ text })}
         />
@@ -102,6 +108,8 @@ function TextAnswer(props: {
   value: string;
   maxLength: number;
   readOnly: boolean;
+  /** 書かれた Markdown をそのまま出すタブの名前 */
+  sourceTab: "編集" | "原文";
   label: string;
   onChange: (text: string) => void;
 }) {
@@ -116,7 +124,7 @@ function TextAnswer(props: {
           className={preview ? "tab" : "tab active"}
           onClick={() => setPreview(false)}
         >
-          {props.readOnly ? "原文" : "編集"}
+          {props.sourceTab}
         </button>
         <button
           type="button"
