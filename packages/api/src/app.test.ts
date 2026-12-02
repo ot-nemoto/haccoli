@@ -1,6 +1,7 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { mockClient } from "aws-sdk-client-mock";
+import { handle } from "hono/aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import type { LoginService } from "./login.js";
@@ -358,5 +359,60 @@ describe("ロール別ルート", () => {
     const sid = sessions.add("sub-g", ["grader"]);
     expect((await call("/api/grader/nope", sid)).status).toBe(404);
     expect((await call("/api/candidate/attempts", sid)).status).toBe(403);
+  });
+});
+
+describe("Lambda のイベント（HTTP API のペイロード v2）", () => {
+  /** API Gateway（HTTP API）から Lambda に届くイベント。Cookie はヘッダーではなく cookies に入る */
+  const lambdaEvent = (
+    method: string,
+    path: string,
+    opts: { cookies?: string[]; body?: unknown } = {},
+  ) =>
+    ({
+      version: "2.0",
+      routeKey: "ANY /api/{proxy+}",
+      rawPath: path,
+      rawQueryString: "",
+      cookies: opts.cookies,
+      headers: {
+        host: "example.cloudfront.net",
+        "x-haccoli-origin": TEST_ORIGIN_SECRET,
+        ...(method === "GET" ? {} : { "x-haccoli-request": "1" }),
+        ...(opts.body ? { "content-type": "application/json" } : {}),
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      isBase64Encoded: false,
+      requestContext: {
+        domainName: "example.cloudfront.net",
+        http: { method, path, protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: "t" },
+        requestId: "r",
+        routeKey: "ANY /api/{proxy+}",
+        stage: "$default",
+        time: "",
+        timeEpoch: 0,
+      },
+    }) as unknown as Parameters<ReturnType<typeof handle>>[0];
+
+  it("cookies のセッションで認証し、ログインの Set-Cookie は応答の cookies で返す", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: candidate });
+    const handler = handle(makeApp());
+    const sid = sessions.add("sub-c", ["candidate"]);
+    const me = (await handler(
+      lambdaEvent("GET", "/api/me", { cookies: [`other=1`, `__Host-haccoli_session=${sid}`] }),
+    )) as { statusCode: number };
+    expect(me.statusCode).toBe(200);
+
+    login = fakeLogin({ verify: async () => ({ sub: "sub-c", groups: ["candidate"] }) });
+    const res = (await handler(
+      lambdaEvent("POST", "/api/auth/verify", {
+        body: { email: "cand@example.com", code: "123456", challenge: "c", screen: "candidate" },
+      }),
+    )) as { statusCode: number; cookies?: string[]; headers: Record<string, string> };
+    expect(res.statusCode).toBe(200);
+    expect(res.cookies).toEqual([
+      `__Host-haccoli_session=${sessions.created[0]?.id}; Path=/; HttpOnly; Secure; SameSite=Strict`,
+    ]);
+    expect(res.headers["set-cookie"]).toBeUndefined();
   });
 });
