@@ -1,6 +1,3 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   addRole,
   disableUser,
@@ -192,22 +189,6 @@ program
     await confirmAlways(ctx, "上記を削除します。元に戻せません。", globals().yes);
     await executePurge(deps, plan);
     console.log(`削除しました: ${plan.user.email}（受験 ${plan.attempts.length} 件）`);
-  });
-
-program
-  .command("web:config")
-  .description("ローカル開発用に packages/web/public/config.json を生成する")
-  .action(async () => {
-    const ctx = await createContext(globals().env);
-    const out = fileURLToPath(new URL("../../web/public/config.json", import.meta.url));
-    mkdirSync(dirname(out), { recursive: true });
-    const config = {
-      region: ctx.region,
-      userPoolId: ctx.outputs.UserPoolId,
-      userPoolClientId: ctx.outputs.UserPoolClientId,
-    };
-    writeFileSync(out, `${JSON.stringify(config, null, 2)}\n`);
-    console.log(`書き出しました: ${out}`);
   });
 
 program.parseAsync().catch((e: unknown) => {

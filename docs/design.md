@@ -413,7 +413,6 @@ stateDiagram-v2
 | `admin:add --email [--name]` / `admin:list` / `admin:remove --email` / `admin:disable` | 管理者の権限の付与・削除・一覧・無効化（Phase 2。採点者への付与、または新規登録）              |
 | `user:migrate-roles`                                                                   | `role` から `roles` への一括移行（Phase 2。§14.2）                                             |
 | `audit:list [--month YYYY-MM] [--action]`                                              | 監査ログの一覧（Phase 2。§14.4）                                                               |
-| `web:config`                                                                           | ローカルの SPA 用の設定ファイル（`packages/web/public/config.json`）を生成                     |
 
 - （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `haccoli-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
 - 本番操作時は確認プロンプトを出す

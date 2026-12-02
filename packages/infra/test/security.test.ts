@@ -175,9 +175,9 @@ describe("CloudFront のセキュリティヘッダー（docs/design.md §10）"
       "base-uri 'self'",
       "form-action 'self'",
     ]);
-    // 接続先は自分・Cognito・提出ファイルのバケットだけ
+    // 接続先は自分と提出ファイルのバケットだけ（画面は Cognito を直接呼ばない。docs/design.md §17.9）
     expect(directives.find((d) => d.startsWith("connect-src"))).toBe(
-      `connect-src 'self' https://cognito-idp.ap-northeast-1.amazonaws.com https://haccoli-submissions-${ACCOUNT}.s3.ap-northeast-1.amazonaws.com`,
+      `connect-src 'self' https://haccoli-submissions-${ACCOUNT}.s3.ap-northeast-1.amazonaws.com`,
     );
     expect(csp).not.toMatch(/unsafe-eval|\*/);
   });
@@ -323,7 +323,7 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
     "Fn::Join": ["", [dataTable(t), `/index/${name}`]],
   });
 
-  it("API の Lambda は、業務データのテーブル（と GSI1）の 5 操作、GSI2 の Query、提出ファイルの 3 操作だけ", () => {
+  it("API の Lambda は、業務データのテーブル（と GSI1）の 5 操作、セッションの削除、GSI2 の Query、提出ファイルの 3 操作だけ", () => {
     expect(statementsOf(prod, "ApiHandler")).toEqual([
       {
         Action: [
@@ -335,6 +335,13 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
         ],
         Effect: "Allow",
         Resource: [dataTable(prod), index(prod, "GSI1")],
+      },
+      // ログインのセッションだけ消せる（docs/design.md §17.3）。業務データは消せない
+      {
+        Action: "dynamodb:DeleteItem",
+        Condition: { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["SESSION#*"] } },
+        Effect: "Allow",
+        Resource: dataTable(prod),
       },
       // 採点者の受験の一覧（docs/design.md §15.6）。Scan は与えない
       { Action: "dynamodb:Query", Effect: "Allow", Resource: index(prod, "GSI2") },
@@ -362,22 +369,58 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
   });
 });
 
-describe("API の認証（docs/design.md §4.3）", () => {
-  it("JWT オーソライザーは、この User Pool が発行した、画面のアプリクライアント向けのトークンだけを通す", () => {
-    const authorizers = resourcesOf(prod, "AWS::ApiGatewayV2::Authorizer");
-    expect(authorizers).toHaveLength(1);
-    const [poolId] = Object.keys(prod.findResources("AWS::Cognito::UserPool"));
-    const [clientId] = Object.keys(prod.findResources("AWS::Cognito::UserPoolClient"));
-    expect(authorizers[0]?.Properties).toMatchObject({
-      AuthorizerType: "JWT",
-      IdentitySource: ["$request.header.Authorization"],
-      JwtConfiguration: {
-        Audience: [{ Ref: clientId }],
-        Issuer: {
-          "Fn::Join": ["", ["https://cognito-idp.ap-northeast-1.amazonaws.com/", { Ref: poolId }]],
-        },
-      },
+describe("API の認証（docs/design.md §17.4・§17.5）", () => {
+  it("CloudFront は /api/* のオリジンに秘密のヘッダーを付け、値は Secrets Manager から入れる（テンプレートに値そのものを書かない）", () => {
+    const [dist] = resourcesOf(prod, "AWS::CloudFront::Distribution");
+    const origins: {
+      Id: string;
+      OriginCustomHeaders?: { HeaderName: string; HeaderValue: unknown }[];
+    }[] = dist?.Properties.DistributionConfig.Origins;
+    const withHeader = origins.filter((o) => o.OriginCustomHeaders);
+    expect(withHeader).toHaveLength(1);
+    expect(withHeader[0]?.OriginCustomHeaders).toHaveLength(1);
+    const header = withHeader[0]?.OriginCustomHeaders?.[0];
+    expect(header?.HeaderName).toBe("X-Haccoli-Origin");
+    const [secretId] = Object.keys(prod.findResources("AWS::SecretsManager::Secret"));
+    expect(JSON.stringify(header?.HeaderValue)).toContain("{{resolve:secretsmanager:");
+    expect(JSON.stringify(header?.HeaderValue)).toContain(secretId);
+    // 2 つの API の Lambda にも、同じシークレットの値を渡す
+    const functions = resourcesOf(prod, "AWS::Lambda::Function").filter(
+      (f) => f.Properties.Environment?.Variables?.ORIGIN_SECRET,
+    );
+    expect(functions).toHaveLength(2);
+    for (const f of functions) {
+      expect(f.Properties.Environment.Variables.ORIGIN_SECRET).toEqual(header?.HeaderValue);
+    }
+  });
+
+  it("秘密のヘッダーの値は 1 度だけ作り、prod はスタックを消しても残す", () => {
+    const secrets = resourcesOf(prod, "AWS::SecretsManager::Secret");
+    expect(secrets).toHaveLength(1);
+    expect(secrets[0]?.Properties.GenerateSecretString).toMatchObject({
+      PasswordLength: 48,
+      ExcludePunctuation: true,
     });
+    expect(
+      Object.values(prod.findResources("AWS::SecretsManager::Secret"))[0]?.DeletionPolicy,
+    ).toBe("Retain");
+  });
+
+  it("業務データのテーブルは、ログインのセッションを ttl で消す（監査ログのテーブルには付けない）", () => {
+    const tables = tablesOf(prod);
+    const ttl = tables.map((t) => t.Properties.TimeToLiveSpecification);
+    expect(ttl.filter(Boolean)).toEqual([{ AttributeName: "ttl", Enabled: true }]);
+    const data = tables.find((t) => t.Properties.TableName === "haccoli");
+    expect(data?.Properties.TimeToLiveSpecification).toEqual({
+      AttributeName: "ttl",
+      Enabled: true,
+    });
+  });
+
+  it("画面に配る実行時の設定（config.json）は無い（画面は Cognito を使わない）", () => {
+    const deployments = resourcesOf(prod, "Custom::CDKBucketDeployment");
+    expect(deployments).toHaveLength(1);
+    expect(JSON.stringify(deployments[0]?.Properties)).not.toMatch(/userPoolClientId|config\.json/);
   });
 });
 

@@ -12,6 +12,7 @@ const outputs = (envName: string) =>
     AuditTableName: "haccoli-audit",
     WebUrl: "https://example.cloudfront.net",
     SubmissionsBucket: "haccoli-submissions-123456789012",
+    ApiEndpoint: "https://abc.execute-api.ap-northeast-1.amazonaws.com",
     ApiFunctionName: "fn",
     EnvName: envName,
   }).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue }));
@@ -25,6 +26,7 @@ describe("スタックの出力", () => {
       AuditTableName: "haccoli-audit",
       WebUrl: "https://example.cloudfront.net",
       SubmissionsBucket: "haccoli-submissions-123456789012",
+      ApiEndpoint: "https://abc.execute-api.ap-northeast-1.amazonaws.com",
     });
   });
 
