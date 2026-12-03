@@ -12,8 +12,12 @@ export function transactionFailureCodes(e: unknown): (string | undefined)[] | un
   return reasons?.map((r) => r.Code);
 }
 
-/** @internal トランザクションが、同じアイテムへの別の書き込みと重なって取り消された（条件の失敗は含まない） */
+/**
+ * @internal 同じアイテムへのトランザクションと重なって拒否された。トランザクションが衝突で取り消された
+ * （条件の失敗は含まない）か、単独の書き込みが進行中のトランザクションと重なった（TransactionConflictException）
+ */
 export function isTransactionConflict(e: unknown): boolean {
+  if (e instanceof Error && e.name === "TransactionConflictException") return true;
   const codes = transactionFailureCodes(e);
   return (
     !!codes && codes.includes("TransactionConflict") && !codes.includes("ConditionalCheckFailed")

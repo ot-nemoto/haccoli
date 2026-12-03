@@ -211,6 +211,10 @@ describe("expireAttempts", () => {
       .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#IN_PROGRESS", ":now": NOW } })
       .resolves({ Items: [{ attemptId: "a2" }, { attemptId: "a3" }] });
     await expect(expireAttempts(deps)).resolves.toEqual({ expired: ["a1", "a2"] });
+    // 競合（条件の失敗）は試し直さない
+    expect(
+      ddbMock.commandCalls(UpdateCommand, { Key: { PK: "ATTEMPT#a3", SK: "META" } }),
+    ).toHaveLength(1);
     const queries = ddbMock.commandCalls(QueryCommand).map((c) => c.args[0].input);
     expect(queries.every((q) => q.IndexName === "GSI2")).toBe(true);
     const update = ddbMock.commandCalls(UpdateCommand)[0]?.args[0].input;
@@ -220,6 +224,38 @@ describe("expireAttempts", () => {
       ":cur": "NOT_STARTED",
       ":gsi2pk": "STATUS#EXPIRED",
     });
+  });
+
+  it("保存のトランザクションと重なったら、試し直して EXPIRED にする（#110）", async () => {
+    ddbMock
+      .on(UpdateCommand)
+      .rejectsOnce(Object.assign(new Error("x"), { name: "TransactionConflictException" }))
+      .resolves({})
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#NOT_STARTED", ":now": NOW } })
+      .resolves({ Items: [] })
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#IN_PROGRESS", ":now": NOW } })
+      .resolves({ Items: [{ attemptId: "a1" }] });
+    await expect(expireAttempts(deps)).resolves.toEqual({ expired: ["a1"] });
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(2);
+  });
+
+  it("試し直しても衝突が続いた受験は飛ばし、ほかの受験の期限処理を続ける（#110）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    ddbMock
+      .on(UpdateCommand)
+      .resolves({})
+      .on(UpdateCommand, { Key: { PK: "ATTEMPT#a1", SK: "META" } })
+      .rejects(Object.assign(new Error("x"), { name: "TransactionConflictException" }))
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#NOT_STARTED", ":now": NOW } })
+      .resolves({ Items: [] })
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#IN_PROGRESS", ":now": NOW } })
+      .resolves({ Items: [{ attemptId: "a1" }, { attemptId: "a2" }] });
+    await expect(expireAttempts(deps)).resolves.toEqual({ expired: ["a2"] });
+    expect(
+      ddbMock.commandCalls(UpdateCommand, { Key: { PK: "ATTEMPT#a1", SK: "META" } }),
+    ).toHaveLength(5);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"attemptId":"a1"'));
+    warn.mockRestore();
   });
 });
 
@@ -259,6 +295,16 @@ describe("extendAttempt", () => {
     withAttempt({ status: "SUBMITTED" });
     await expect(extend()).rejects.toBeInstanceOf(StateError);
     expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(0);
+  });
+
+  it("保存のトランザクションと重なったら、試し直して変更する（#110）", async () => {
+    withAttempt();
+    ddbMock
+      .on(TransactWriteCommand)
+      .rejectsOnce(txCanceled(["TransactionConflict", "None"]))
+      .resolves({});
+    await expect(extend()).resolves.toMatchObject({ after: { status: "IN_PROGRESS" } });
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(2);
   });
 
   it("過去日は指定できない", async () => {
@@ -307,6 +353,33 @@ describe("cancelAttempt", () => {
     withAttempt();
     ddbMock.on(TransactWriteCommand).rejects(txCanceled(["ConditionalCheckFailed", "None"]));
     await expect(cancel()).rejects.toThrow("状態が変わりました");
+  });
+
+  it("保存のトランザクションと重なったら、書き込む直前の時刻で試し直して取り消す（#110）", async () => {
+    withAttempt();
+    let clock = Date.parse(NOW);
+    const later = new Date(clock + 1_000).toISOString();
+    ddbMock
+      .on(TransactWriteCommand)
+      .callsFakeOnce(() => {
+        clock += 1_000;
+        throw txCanceled(["TransactionConflict", "None"]);
+      })
+      .resolves({});
+    const res = await cancelAttempt({ ...deps, now: () => new Date(clock) }, { attemptId: "at1" });
+    expect(res.after).toMatchObject({ status: "CANCELED", canceledAt: later });
+    const calls = ddbMock.commandCalls(TransactWriteCommand);
+    expect(calls).toHaveLength(2);
+    expect(
+      calls[1]?.args[0].input.TransactItems?.[0]?.Update?.ExpressionAttributeValues,
+    ).toMatchObject({ ":now": later });
+  });
+
+  it("条件の失敗は試し直さない", async () => {
+    withAttempt();
+    ddbMock.on(TransactWriteCommand).rejects(txCanceled(["ConditionalCheckFailed", "None"]));
+    await expect(cancel()).rejects.toBeInstanceOf(StateError);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(1);
   });
 
   it("存在しない受験は NotFound", async () => {
