@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { ApiError, messageOf, startLogin, verifyLogin } from "../api.js";
 import { useAuth } from "../auth/AuthContext.js";
+import { loginNoticeOf } from "../auth/loginReason.js";
 import { ROLE_ROUTES, type ScreenRole, safeReturnPath } from "../auth/roles.js";
 
 type Step = { kind: "email" } | { kind: "code"; email: string; challenge: string };
@@ -14,7 +15,7 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   const { state, me, signIn } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const nav = location.state as { from?: unknown; reason?: string } | null;
+  const nav = location.state as { from?: unknown; reason?: unknown } | null;
   const returnTo = safeReturnPath(props.userRole, nav?.from);
   const routes = ROLE_ROUTES[props.userRole];
 
@@ -25,6 +26,7 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   const [busy, setBusy] = useState(false);
 
   if (state.status === "loading") return <p className="content">読み込み中…</p>;
+  const notice = loginNoticeOf(nav?.reason, state);
   // すでにこの画面のロールでログインしていれば、元の画面へ戻す
   if (me?.roles.includes(props.userRole)) return <Navigate to={returnTo} replace />;
 
@@ -73,15 +75,13 @@ export function LoginPage(props: { userRole: ScreenRole }) {
   return (
     <main className="card">
       <h1>{routes.label} ログイン</h1>
-      {(nav?.reason === "expired" ||
-        (state.status === "anonymous" && state.reason === "expired")) && (
+      {notice === "expired" && (
         <p className="notice">
           ログインの有効期限が切れました。再度ログインしてください。
           {props.userRole === "candidate" && "入力途中の回答はこのタブに一時保存されています。"}
         </p>
       )}
-      {(nav?.reason === "unavailable" ||
-        (state.status === "anonymous" && state.reason === "unavailable")) && (
+      {notice === "unavailable" && (
         <p className="notice">このアカウントは使えません。管理者に確認してください。</p>
       )}
       {me && (

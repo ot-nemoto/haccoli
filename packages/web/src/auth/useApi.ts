@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError, apiFetch } from "../api.js";
-import { reasonOf, useAuth } from "./AuthContext.js";
+import { useAuth } from "./AuthContext.js";
+import { reasonOf } from "./loginReason.js";
 import { ROLE_ROUTES, screenOfPath } from "./roles.js";
 
 /**
@@ -19,14 +20,12 @@ export function useApi() {
         return await apiFetch<T>(path, init, read);
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
-          forget();
+          // 使っている途中の 401 は、Cookie が無くなった（別のタブでログアウトした）ときも期限切れとして知らせる
+          const reason = reasonOf(e) ?? "expired";
+          forget(reason);
           navigate(ROLE_ROUTES[screenOfPath(location.pathname)].login, {
             replace: true,
-            state: {
-              from: location.pathname,
-              // 使っている途中の 401 は、Cookie が無くなった（別のタブでログアウトした）ときも期限切れとして知らせる
-              reason: reasonOf(e) ?? "expired",
-            },
+            state: { from: location.pathname, reason },
           });
         }
         throw e;

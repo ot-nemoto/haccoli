@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { ApiError, getMe, logout } from "../api.js";
+import { type LoginReason, reasonOf } from "./loginReason.js";
 
 /**
  * ログインの状態（docs/design.md §17.8）。ログインのセッションは HttpOnly の Cookie にあり、画面からは読めない。
@@ -18,11 +19,8 @@ import { ApiError, getMe, logout } from "../api.js";
 export type AuthState =
   | { status: "loading" }
   | { status: "signedIn"; me: MeResponse }
-  /**
-   * reason はログイン画面で知らせること。expired：ログインから 8 時間を過ぎた・ログアウト済み（SESSION_EXPIRED）。
-   * unavailable：無効化された・ロールが外れた（ACCOUNT_UNAVAILABLE）。Cookie が無かった（初めて開いた）ときは無し
-   */
-  | { status: "anonymous"; reason?: "expired" | "unavailable" }
+  /** reason はログイン画面で知らせること（loginReason.ts）。Cookie が無かった（初めて開いた）ときは無し */
+  | { status: "anonymous"; reason?: LoginReason }
   /** 通信の失敗などで、ログインしているかを確かめられなかった */
   | { status: "error"; message: string };
 
@@ -34,20 +32,16 @@ interface AuthContextValue {
   signIn: (me: MeResponse) => void;
   /** ログアウトする（サーバーのセッションと Cookie を消す） */
   signOut: () => Promise<void>;
-  /** API が 401 を返した（期限切れ・ログアウト済み・使えないアカウント）。未ログインにする */
-  forget: () => void;
+  /**
+   * API が 401 を返した（期限切れ・ログアウト済み・使えないアカウント）。未ログインにし、理由を持たせる
+   * （元の画面のガードが理由を付けずにログイン画面へ送っても、ログイン画面で知らせられるように。#106）
+   */
+  forget: (reason?: LoginReason) => void;
   /** /api/me を呼び直す */
   reload: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-/** 401 の理由（ログイン画面で知らせる。docs/design.md §17.8） */
-export function reasonOf(e: ApiError): "expired" | "unavailable" | undefined {
-  if (e.code === "ACCOUNT_UNAVAILABLE") return "unavailable";
-  if (e.code === "SESSION_EXPIRED") return "expired";
-  return undefined;
-}
 
 export function AuthProvider(props: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
@@ -72,7 +66,10 @@ export function AuthProvider(props: { children: ReactNode }) {
   }, [attempt]);
 
   const signIn = useCallback((me: MeResponse) => setState({ status: "signedIn", me }), []);
-  const forget = useCallback(() => setState({ status: "anonymous" }), []);
+  const forget = useCallback(
+    (reason?: LoginReason) => setState({ status: "anonymous", reason }),
+    [],
+  );
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   const signOut = useCallback(async () => {
     // 失敗しても画面は未ログインにする（セッションは 8 時間で使えなくなる）
