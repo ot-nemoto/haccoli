@@ -24,6 +24,7 @@ import {
 import { type AuditDeps, auditPut } from "./audit.js";
 import {
   isConditionFailure,
+  isTransactionConflict,
   retryOnTransactionConflict,
   transactionFailureCodes,
 } from "./ddb-errors.js";
@@ -278,25 +279,30 @@ export async function startAttempt(
   attemptId: string,
   candidateSub: string,
 ): Promise<AttemptRecord> {
-  const now = nowOf(deps).toISOString();
+  // 期限の判定と startedAt に使う時刻。試し直すたびに、書き込む直前の時刻に取り直す
+  let now = nowOf(deps).toISOString();
   try {
-    const res = await deps.ddb.send(
-      new UpdateCommand({
-        TableName: deps.tableName,
-        Key: keys.attemptMeta(attemptId),
-        UpdateExpression: "SET #s = :next, startedAt = :now, GSI2PK = :gsi2pk",
-        ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
-        ExpressionAttributeNames: { "#s": "status" },
-        ExpressionAttributeValues: {
-          ":next": "IN_PROGRESS",
-          ":cur": "NOT_STARTED",
-          ":sub": candidateSub,
-          ":now": now,
-          ":gsi2pk": keys.attemptsByStatus("IN_PROGRESS", "").GSI2PK,
-        },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
+    // 別のタブの自動保存（受験の記録を確かめるトランザクション）と重なると拒否される。そのときだけ試し直す（#110）
+    const res = await retryOnTransactionConflict(() => {
+      now = nowOf(deps).toISOString();
+      return deps.ddb.send(
+        new UpdateCommand({
+          TableName: deps.tableName,
+          Key: keys.attemptMeta(attemptId),
+          UpdateExpression: "SET #s = :next, startedAt = :now, GSI2PK = :gsi2pk",
+          ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
+          ExpressionAttributeNames: { "#s": "status" },
+          ExpressionAttributeValues: {
+            ":next": "IN_PROGRESS",
+            ":cur": "NOT_STARTED",
+            ":sub": candidateSub,
+            ":now": now,
+            ":gsi2pk": keys.attemptsByStatus("IN_PROGRESS", "").GSI2PK,
+          },
+          ReturnValues: "ALL_NEW",
+        }),
+      );
+    });
     return toAttempt(res.Attributes ?? {});
   } catch (e) {
     if (!isConditionFailure(e)) throw e;
@@ -721,7 +727,13 @@ export async function expireAttempts(deps: DataDeps): Promise<{ expired: string[
           );
           expired.push(attemptId);
         } catch (e) {
-          if (!isConditionFailure(e)) throw e;
+          if (isConditionFailure(e)) continue;
+          // 試し直しても衝突が続いた受験は飛ばし、次の回に回す（ほかの受験の期限処理を止めない）
+          if (isTransactionConflict(e)) {
+            console.warn(JSON.stringify({ msg: "expire skipped (conflict)", attemptId }));
+            continue;
+          }
+          throw e;
         }
       }
       startKey = res.LastEvaluatedKey;

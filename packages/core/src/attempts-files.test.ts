@@ -238,6 +238,25 @@ describe("expireAttempts", () => {
     await expect(expireAttempts(deps)).resolves.toEqual({ expired: ["a1"] });
     expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(2);
   });
+
+  it("試し直しても衝突が続いた受験は飛ばし、ほかの受験の期限処理を続ける（#110）", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    ddbMock
+      .on(UpdateCommand)
+      .resolves({})
+      .on(UpdateCommand, { Key: { PK: "ATTEMPT#a1", SK: "META" } })
+      .rejects(Object.assign(new Error("x"), { name: "TransactionConflictException" }))
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#NOT_STARTED", ":now": NOW } })
+      .resolves({ Items: [] })
+      .on(QueryCommand, { ExpressionAttributeValues: { ":pk": "STATUS#IN_PROGRESS", ":now": NOW } })
+      .resolves({ Items: [{ attemptId: "a1" }, { attemptId: "a2" }] });
+    await expect(expireAttempts(deps)).resolves.toEqual({ expired: ["a2"] });
+    expect(
+      ddbMock.commandCalls(UpdateCommand, { Key: { PK: "ATTEMPT#a1", SK: "META" } }),
+    ).toHaveLength(5);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"attemptId":"a1"'));
+    warn.mockRestore();
+  });
 });
 
 describe("extendAttempt", () => {
