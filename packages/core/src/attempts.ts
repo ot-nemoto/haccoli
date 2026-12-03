@@ -355,14 +355,16 @@ export async function saveAnswer(
     content = validateAnswer(question, input.content);
   }
 
-  const now = nowOf(deps).toISOString();
   const version = input.version + 1;
-  const answer: AnswerRecord = { qid: question.qid, content, version, updatedAt: now };
+  // 期限の判定と updatedAt に使う時刻。試し直すたびに、書き込む直前の時刻に取り直す
+  let now = nowOf(deps).toISOString();
   try {
     // 候補者の画面は問題ごとに並行して保存するため、同じ受験の記録（META）の確認が重なって
     // トランザクションが取り消されることがある。そのときだけ試し直す（#108）
-    await retryOnTransactionConflict(() =>
-      deps.ddb.send(
+    await retryOnTransactionConflict(() => {
+      now = nowOf(deps).toISOString();
+      const answer: AnswerRecord = { qid: question.qid, content, version, updatedAt: now };
+      return deps.ddb.send(
         new TransactWriteCommand({
           TransactItems: [
             {
@@ -395,8 +397,8 @@ export async function saveAnswer(
             },
           ],
         }),
-      ),
-    );
+      );
+    });
   } catch (e) {
     const reasons = transactionFailureCodes(e);
     if (!reasons) throw e;

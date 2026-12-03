@@ -298,6 +298,30 @@ describe("saveAnswer", () => {
     expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(2);
   });
 
+  it("試し直すときは、期限の判定と updatedAt に書き込む直前の時刻を使う", async () => {
+    withAttempt();
+    let clock = Date.parse(NOW);
+    const later = new Date(Date.parse(NOW) + 1_000).toISOString();
+    ddbMock
+      .on(TransactWriteCommand)
+      .callsFakeOnce(() => {
+        clock += 1_000;
+        throw txCanceled(["TransactionConflict", "None"]);
+      })
+      .resolves({});
+    await expect(
+      saveAnswer(
+        { ...deps, now: () => new Date(clock) },
+        { attemptId: "at1", candidateSub: "me", qid: "q1", content: { text: "abc" }, version: 0 },
+      ),
+    ).resolves.toMatchObject({ updatedAt: later });
+    const retried = ddbMock.commandCalls(TransactWriteCommand)[1]?.args[0].input.TransactItems;
+    expect(retried?.[0]?.ConditionCheck?.ExpressionAttributeValues).toMatchObject({
+      ":now": later,
+    });
+    expect(retried?.[1]?.Put?.Item).toMatchObject({ updatedAt: later });
+  });
+
   it("条件の失敗（版の競合）は試し直さない", async () => {
     withAttempt();
     ddbMock.on(TransactWriteCommand).rejects(txCanceled(["None", "ConditionalCheckFailed"]));
