@@ -456,25 +456,30 @@ export async function submitAttempt(
 ): Promise<{ attempt: AttemptRecord; unanswered: string[] }> {
   const bundle = await getOwnAttemptBundle(deps, attemptId, candidateSub);
   const exam = await getAttemptExam(deps, bundle.attempt);
-  const now = nowOf(deps).toISOString();
+  // 期限の判定と submittedAt に使う時刻。試し直すたびに、書き込む直前の時刻に取り直す
+  let now = nowOf(deps).toISOString();
   try {
-    const res = await deps.ddb.send(
-      new UpdateCommand({
-        TableName: deps.tableName,
-        Key: keys.attemptMeta(attemptId),
-        UpdateExpression: "SET #s = :next, submittedAt = :now, GSI2PK = :gsi2pk",
-        ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
-        ExpressionAttributeNames: { "#s": "status" },
-        ExpressionAttributeValues: {
-          ":next": "SUBMITTED",
-          ":cur": "IN_PROGRESS",
-          ":sub": candidateSub,
-          ":now": now,
-          ":gsi2pk": keys.attemptsByStatus("SUBMITTED", "").GSI2PK,
-        },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
+    // 最後の自動保存（受験の記録を確かめるトランザクション）と重なると拒否される。そのときだけ試し直す（#110）
+    const res = await retryOnTransactionConflict(() => {
+      now = nowOf(deps).toISOString();
+      return deps.ddb.send(
+        new UpdateCommand({
+          TableName: deps.tableName,
+          Key: keys.attemptMeta(attemptId),
+          UpdateExpression: "SET #s = :next, submittedAt = :now, GSI2PK = :gsi2pk",
+          ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
+          ExpressionAttributeNames: { "#s": "status" },
+          ExpressionAttributeValues: {
+            ":next": "SUBMITTED",
+            ":cur": "IN_PROGRESS",
+            ":sub": candidateSub,
+            ":now": now,
+            ":gsi2pk": keys.attemptsByStatus("SUBMITTED", "").GSI2PK,
+          },
+          ReturnValues: "ALL_NEW",
+        }),
+      );
+    });
     return {
       attempt: toAttempt(res.Attributes ?? {}),
       unanswered: unansweredQuestions(exam, bundle.answers),
@@ -696,20 +701,23 @@ export async function expireAttempts(deps: DataDeps): Promise<{ expired: string[
       for (const item of res.Items ?? []) {
         const attemptId = String(item.attemptId);
         try {
-          await deps.ddb.send(
-            new UpdateCommand({
-              TableName: deps.tableName,
-              Key: keys.attemptMeta(attemptId),
-              UpdateExpression: "SET #s = :next, expiredAt = :now, GSI2PK = :gsi2pk",
-              ConditionExpression: "#s = :cur AND deadlineAt <= :now",
-              ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: {
-                ":next": "EXPIRED",
-                ":cur": status,
-                ":now": now,
-                ":gsi2pk": keys.attemptsByStatus("EXPIRED", "").GSI2PK,
-              },
-            }),
+          // 期限ちょうどに受験の記録を確かめる保存と重なると拒否される。そのときだけ試し直す（#110）
+          await retryOnTransactionConflict(() =>
+            deps.ddb.send(
+              new UpdateCommand({
+                TableName: deps.tableName,
+                Key: keys.attemptMeta(attemptId),
+                UpdateExpression: "SET #s = :next, expiredAt = :now, GSI2PK = :gsi2pk",
+                ConditionExpression: "#s = :cur AND deadlineAt <= :now",
+                ExpressionAttributeNames: { "#s": "status" },
+                ExpressionAttributeValues: {
+                  ":next": "EXPIRED",
+                  ":cur": status,
+                  ":now": now,
+                  ":gsi2pk": keys.attemptsByStatus("EXPIRED", "").GSI2PK,
+                },
+              }),
+            ),
           );
           expired.push(attemptId);
         } catch (e) {
@@ -744,38 +752,41 @@ export async function extendAttempt(
         : "NOT_STARTED"
       : before.status;
   try {
-    await deps.ddb.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: deps.tableName,
-              Key: keys.attemptMeta(input.attemptId),
-              UpdateExpression:
-                "SET #s = :next, deadlineAt = :deadline, GSI2PK = :gsi2pk, GSI2SK = :deadline REMOVE expiredAt",
-              // 読み取り後に提出・期限処理された場合は失敗させる
-              ConditionExpression: "#s = :cur",
-              ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: {
-                ":next": next,
-                ":cur": before.status,
-                ":deadline": deadlineAt,
-                ":gsi2pk": keys.attemptsByStatus(next, "").GSI2PK,
+    // 候補者の保存（受験の記録を確かめるトランザクション）と重なると取り消される。そのときだけ試し直す（#110）
+    await retryOnTransactionConflict(() =>
+      deps.ddb.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: deps.tableName,
+                Key: keys.attemptMeta(input.attemptId),
+                UpdateExpression:
+                  "SET #s = :next, deadlineAt = :deadline, GSI2PK = :gsi2pk, GSI2SK = :deadline REMOVE expiredAt",
+                // 読み取り後に提出・期限処理された場合は失敗させる
+                ConditionExpression: "#s = :cur",
+                ExpressionAttributeNames: { "#s": "status" },
+                ExpressionAttributeValues: {
+                  ":next": next,
+                  ":cur": before.status,
+                  ":deadline": deadlineAt,
+                  ":gsi2pk": keys.attemptsByStatus(next, "").GSI2PK,
+                },
               },
             },
-          },
-          auditPut(deps, {
-            action: "attempt.extend",
-            target: { type: "attempt", id: input.attemptId },
-            detail: {
-              deadlineBefore: before.deadlineAt,
-              deadlineAfter: deadlineAt,
-              statusBefore: before.status,
-              statusAfter: next,
-            },
-          }),
-        ],
-      }),
+            auditPut(deps, {
+              action: "attempt.extend",
+              target: { type: "attempt", id: input.attemptId },
+              detail: {
+                deadlineBefore: before.deadlineAt,
+                deadlineAfter: deadlineAt,
+                statusBefore: before.status,
+                statusAfter: next,
+              },
+            }),
+          ],
+        }),
+      ),
     );
     // 条件（状態が読んだときのまま）を満たして更新したので、更新後の値は読んだ値から決まる
     return { before, after: { ...before, status: next, deadlineAt } };
@@ -802,36 +813,40 @@ export async function cancelAttempt(
   if (status !== "NOT_STARTED" && status !== "IN_PROGRESS") {
     throw new StateError("INVALID", `この受験は取り消せません（${status}）`);
   }
-  // 判定から書き込みまでに期限を迎えた場合も取り消さないよう、書き込み直前の時刻を使う
-  const canceledAt = nowOf(deps).toISOString();
+  // 判定から書き込みまでに期限を迎えた場合も取り消さないよう、書き込み直前の時刻を使う（試し直すたびに取り直す）
+  let canceledAt = nowOf(deps).toISOString();
   try {
-    await deps.ddb.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: deps.tableName,
-              Key: keys.attemptMeta(input.attemptId),
-              UpdateExpression: "SET #s = :canceled, canceledAt = :now, GSI2PK = :gsi2pk",
-              // 読み取り後に開始・提出・期限処理された場合や、期限を迎えた場合は失敗させる
-              ConditionExpression: "#s = :cur AND deadlineAt > :now",
-              ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: {
-                ":canceled": "CANCELED",
-                ":cur": before.status,
-                ":now": canceledAt,
-                ":gsi2pk": keys.attemptsByStatus("CANCELED", "").GSI2PK,
+    // 候補者の保存（受験の記録を確かめるトランザクション）と重なると取り消される。そのときだけ試し直す（#110）
+    await retryOnTransactionConflict(() => {
+      canceledAt = nowOf(deps).toISOString();
+      return deps.ddb.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: deps.tableName,
+                Key: keys.attemptMeta(input.attemptId),
+                UpdateExpression: "SET #s = :canceled, canceledAt = :now, GSI2PK = :gsi2pk",
+                // 読み取り後に開始・提出・期限処理された場合や、期限を迎えた場合は失敗させる
+                ConditionExpression: "#s = :cur AND deadlineAt > :now",
+                ExpressionAttributeNames: { "#s": "status" },
+                ExpressionAttributeValues: {
+                  ":canceled": "CANCELED",
+                  ":cur": before.status,
+                  ":now": canceledAt,
+                  ":gsi2pk": keys.attemptsByStatus("CANCELED", "").GSI2PK,
+                },
               },
             },
-          },
-          auditPut(deps, {
-            action: "attempt.cancel",
-            target: { type: "attempt", id: input.attemptId },
-            detail: { statusBefore: before.status },
-          }),
-        ],
-      }),
-    );
+            auditPut(deps, {
+              action: "attempt.cancel",
+              target: { type: "attempt", id: input.attemptId },
+              detail: { statusBefore: before.status },
+            }),
+          ],
+        }),
+      );
+    });
     return { before, after: { ...before, status: "CANCELED", canceledAt } };
   } catch (e) {
     if (transactionFailureCodes(e)?.[0] === "ConditionalCheckFailed") {

@@ -13,6 +13,14 @@ describe("isTransactionConflict", () => {
     expect(isTransactionConflict(txCanceled(["None", "TransactionConflict"]))).toBe(true);
   });
 
+  it("単独の書き込みが進行中のトランザクションと重なったときも true（#110）", () => {
+    expect(
+      isTransactionConflict(
+        Object.assign(new Error("conflict"), { name: "TransactionConflictException" }),
+      ),
+    ).toBe(true);
+  });
+
   it("条件の失敗を含むとき・取り消し以外のエラーは false", () => {
     expect(
       isTransactionConflict(txCanceled(["ConditionalCheckFailed", "TransactionConflict"])),

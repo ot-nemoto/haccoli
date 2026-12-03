@@ -413,6 +413,31 @@ describe("submitAttempt", () => {
     expect(err).toMatchObject({ reason });
   });
 
+  it("保存のトランザクションと重なったら、書き込む直前の時刻で試し直して提出する（#110）", async () => {
+    withAttempt();
+    let clock = Date.parse(NOW);
+    const later = new Date(clock + 1_000).toISOString();
+    ddbMock
+      .on(UpdateCommand)
+      .callsFakeOnce(() => {
+        clock += 1_000;
+        throw Object.assign(new Error("conflict"), { name: "TransactionConflictException" });
+      })
+      .resolves({ Attributes: { ...attempt, status: "SUBMITTED", submittedAt: later } });
+    const res = await submitAttempt({ ...deps, now: () => new Date(clock) }, "at1", "me");
+    expect(res.attempt.status).toBe("SUBMITTED");
+    const calls = ddbMock.commandCalls(UpdateCommand);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.args[0].input.ExpressionAttributeValues).toMatchObject({ ":now": later });
+  });
+
+  it("条件の失敗は試し直さない", async () => {
+    withAttempt({ status: "SUBMITTED" });
+    ddbMock.on(UpdateCommand).rejects(conditionFailed());
+    await expect(submitAttempt(deps, "at1", "me")).rejects.toBeInstanceOf(StateError);
+    expect(ddbMock.commandCalls(UpdateCommand)).toHaveLength(1);
+  });
+
   it("他人の受験は NotFound で、書き込まない", async () => {
     withAttempt();
     await expect(submitAttempt(deps, "at1", "other")).rejects.toBeInstanceOf(NotFoundError);
