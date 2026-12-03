@@ -22,7 +22,11 @@ import {
   textAnswerSchema,
 } from "@haccoli/shared/schemas";
 import { type AuditDeps, auditPut } from "./audit.js";
-import { isConditionFailure, transactionFailureCodes } from "./ddb-errors.js";
+import {
+  isConditionFailure,
+  retryOnTransactionConflict,
+  transactionFailureCodes,
+} from "./ddb-errors.js";
 import { validateDeadlineDate } from "./deadline.js";
 import { NotFoundError, StateError, ValidationError, VersionConflictError } from "./errors.js";
 import { type DataDeps, getExamSummary, getExamVersion } from "./exams.js";
@@ -355,39 +359,43 @@ export async function saveAnswer(
   const version = input.version + 1;
   const answer: AnswerRecord = { qid: question.qid, content, version, updatedAt: now };
   try {
-    await deps.ddb.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            ConditionCheck: {
-              TableName: deps.tableName,
-              Key: keys.attemptMeta(input.attemptId),
-              ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
-              ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: {
-                ":sub": input.candidateSub,
-                ":cur": "IN_PROGRESS",
-                ":now": now,
+    // 候補者の画面は問題ごとに並行して保存するため、同じ受験の記録（META）の確認が重なって
+    // トランザクションが取り消されることがある。そのときだけ試し直す（#108）
+    await retryOnTransactionConflict(() =>
+      deps.ddb.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              ConditionCheck: {
+                TableName: deps.tableName,
+                Key: keys.attemptMeta(input.attemptId),
+                ConditionExpression: "candidateSub = :sub AND #s = :cur AND deadlineAt > :now",
+                ExpressionAttributeNames: { "#s": "status" },
+                ExpressionAttributeValues: {
+                  ":sub": input.candidateSub,
+                  ":cur": "IN_PROGRESS",
+                  ":now": now,
+                },
               },
             },
-          },
-          {
-            Put: {
-              TableName: deps.tableName,
-              Item: {
-                ...keys.answer(input.attemptId, question.qid),
-                type: "Answer",
-                ...answer,
+            {
+              Put: {
+                TableName: deps.tableName,
+                Item: {
+                  ...keys.answer(input.attemptId, question.qid),
+                  type: "Answer",
+                  ...answer,
+                },
+                ConditionExpression:
+                  input.version === 0 ? "attribute_not_exists(PK)" : "version = :expected",
+                ...(input.version === 0
+                  ? {}
+                  : { ExpressionAttributeValues: { ":expected": input.version } }),
               },
-              ConditionExpression:
-                input.version === 0 ? "attribute_not_exists(PK)" : "version = :expected",
-              ...(input.version === 0
-                ? {}
-                : { ExpressionAttributeValues: { ":expected": input.version } }),
             },
-          },
-        ],
-      }),
+          ],
+        }),
+      ),
     );
   } catch (e) {
     const reasons = transactionFailureCodes(e);

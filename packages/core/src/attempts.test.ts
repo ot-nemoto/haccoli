@@ -288,6 +288,23 @@ describe("saveAnswer", () => {
     await expect(save({ version: 1 })).rejects.toBeInstanceOf(VersionConflictError);
   });
 
+  it("同時の保存とトランザクションが重なったら、試し直して保存する（#108）", async () => {
+    withAttempt();
+    ddbMock
+      .on(TransactWriteCommand)
+      .rejectsOnce(txCanceled(["TransactionConflict", "None"]))
+      .resolves({});
+    await expect(save()).resolves.toMatchObject({ version: 1 });
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(2);
+  });
+
+  it("条件の失敗（版の競合）は試し直さない", async () => {
+    withAttempt();
+    ddbMock.on(TransactWriteCommand).rejects(txCanceled(["None", "ConditionalCheckFailed"]));
+    await expect(save({ version: 1 })).rejects.toBeInstanceOf(VersionConflictError);
+    expect(ddbMock.commandCalls(TransactWriteCommand)).toHaveLength(1);
+  });
+
   it("書き込み時に提出済み・期限切れなら StateError", async () => {
     withAttempt({ status: "SUBMITTED" });
     ddbMock.on(TransactWriteCommand).rejects(txCanceled(["ConditionalCheckFailed", "None"]));
