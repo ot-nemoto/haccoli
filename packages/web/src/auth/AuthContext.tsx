@@ -1,4 +1,4 @@
-import type { MeResponse } from "@haccoli/shared";
+import type { MeResponse } from "@provenix/shared";
 import {
   createContext,
   type ReactNode,

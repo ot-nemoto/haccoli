@@ -1,4 +1,4 @@
-import type { AdminAttempt, AttemptStatus } from "@haccoli/shared";
+import type { AdminAttempt, AttemptStatus } from "@provenix/shared";
 import { Link } from "react-router";
 import { ADMIN_STATUS_LABELS } from "../lib/admin.js";
 import { formatJst, remainingLabel } from "../lib/format.js";

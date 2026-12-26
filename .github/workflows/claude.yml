@@ -67,9 +67,9 @@ jobs:
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # CDK synth 用のダミー値（CI と同じ）。AWS の認証は渡さない
-          HACCOLI_ACCOUNT_ID: "123456789012"
-          HACCOLI_FROM_EMAIL: ci@example.com
-          HACCOLI_ALARM_EMAIL: ops@example.com
+          PROVENIX_ACCOUNT_ID: "123456789012"
+          PROVENIX_FROM_EMAIL: ci@example.com
+          PROVENIX_ALARM_EMAIL: ops@example.com
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 最初に渡すコメントは、持ち主と Claude のものだけにする（gh api で読み直した分には効かないので、下の指示 (11) でも止める）

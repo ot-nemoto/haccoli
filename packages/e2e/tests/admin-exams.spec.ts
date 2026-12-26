@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import type { Context } from "@haccoli/admin-cli/context";
-import { deleteE2eExam } from "@haccoli/admin-cli/testing";
-import { getExamVersion, parseExamDefinition, publishExam, type UserProfile } from "@haccoli/core";
 import { expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
+import { deleteE2eExam } from "@provenix/admin-cli/testing";
+import { getExamVersion, parseExamDefinition, publishExam, type UserProfile } from "@provenix/core";
 import {
   openPage,
   prepareCandidate,

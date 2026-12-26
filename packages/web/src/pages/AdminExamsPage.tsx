@@ -1,4 +1,4 @@
-import type { AdminExam, AdminSaveDraftRequest, AdminSaveDraftResponse } from "@haccoli/shared";
+import type { AdminExam, AdminSaveDraftRequest, AdminSaveDraftResponse } from "@provenix/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { messageOf } from "../api.js";

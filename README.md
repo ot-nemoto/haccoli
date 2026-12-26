@@ -1,4 +1,4 @@
-# haccoli — 採用課題試験管理システム
+# provenix — 採用課題試験管理システム
 
 候補者がメールアドレス + ワンタイムパスコードでログインして採用課題に回答し、採点者が採点するシステム（AWS サーバーレス）。
 
@@ -7,16 +7,16 @@
 
 ## 構成
 
-| パッケージ           | 内容                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------ |
-| `packages/core`      | ドメインロジック（ユーザー登録など）。API と管理 CLI で共有                                            |
-| `packages/shared`    | API の型・課題定義の型。API と SPA で共有（zod スキーマは `@haccoli/shared/schemas` でサーバー側のみ） |
-| `exams/`             | 課題定義のサンプルと初期投入用。`exam:publish` で投入（画面でも作成可）                                |
-| `packages/api`       | API（Lambda + Hono）。CloudFront の `/api/*` から API Gateway 経由で呼ばれる                           |
-| `packages/infra`     | AWS CDK（Cognito / DynamoDB / API Gateway + Lambda / S3 + CloudFront）                                 |
-| `packages/web`       | React + Vite SPA（候補者・採点者・管理者の画面）                                                       |
-| `packages/admin-cli` | 管理者用 CLI                                                                                           |
-| `packages/e2e`       | dev 環境に対する E2E テスト（Playwright）                                                              |
+| パッケージ           | 内容                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `packages/core`      | ドメインロジック（ユーザー登録など）。API と管理 CLI で共有                                             |
+| `packages/shared`    | API の型・課題定義の型。API と SPA で共有（zod スキーマは `@provenix/shared/schemas` でサーバー側のみ） |
+| `exams/`             | 課題定義のサンプルと初期投入用。`exam:publish` で投入（画面でも作成可）                                 |
+| `packages/api`       | API（Lambda + Hono）。CloudFront の `/api/*` から API Gateway 経由で呼ばれる                            |
+| `packages/infra`     | AWS CDK（Cognito / DynamoDB / API Gateway + Lambda / S3 + CloudFront）                                  |
+| `packages/web`       | React + Vite SPA（候補者・採点者・管理者の画面）                                                        |
+| `packages/admin-cli` | 管理者用 CLI                                                                                            |
+| `packages/e2e`       | dev 環境に対する E2E テスト（Playwright）                                                               |
 
 ## 開発コマンド
 
@@ -32,11 +32,11 @@ npm run lint        # Biome
 デプロイ済みの dev 環境に対して、受験の発行 → 候補者の回答・提出 → 採点者の割り当て → 採点・確定までと、管理画面（利用者・受験・採点結果・課題・監査ログ）を Playwright で確かめる。あわせて、CloudFront が付ける CSP（`packages/infra/lib/web.ts`）の違反が無いことも確かめる。
 
 ```bash
-npx -w @haccoli/e2e playwright install chromium   # 初回のみ
+npx -w @provenix/e2e playwright install chromium   # 初回のみ
 npm run e2e
 
 # デプロイ前の画面の変更を試す場合は、ローカルの SPA（「ローカルで SPA を動かす」）に向ける
-HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
+PROVENIX_E2E_BASE_URL=http://localhost:5173 npm run e2e
 ```
 
 - dev アカウントの AWS 認証情報が必要（管理 CLI と同じ）。対象は dev に固定しており、prod には実行できない
@@ -45,10 +45,10 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 - 採点者 `e2e-grader@example.com` は削除できないため使い回す。終了時に、その実行で作ったセッションを消す
 - 管理画面のテストは、dev に常設の管理者 `e2e-admin@example.com` を使う（なければ `npm run admin -- -e dev admin:add --email e2e-admin@example.com --name "E2E 管理者"` で登録する）。e2e-grader への管理者のロールの付与と削除を画面から行い、終了時に e2e-grader を採点者だけに戻す。実行ごとの候補者を画面から登録・無効化し、終了時に削除する。セッションの扱いは e2e-grader と同じ
 - 受験の管理画面のテストは、実行ごとの候補者に画面から受験を発行し、e2e-grader の割り当て・期限の変更・取消と、採点結果の CSV の出力を行う。ダウンロードした CSV は Playwright の一時ファイルのまま読み、コピーしない。候補者は終了時に削除する
-- 課題の管理画面のテストは、実行ごとに `e2e-exam-…` の課題を画面で作って公開し、その課題への受験の発行、CLI で新しい版を投入した後の作り直し、保存していない変更の確認を確かめる。課題は終了時に IAM の権限で削除する（`@haccoli/admin-cli/testing` の `deleteE2eExam`。dev の `e2e-exam-` で始まる課題だけ消せる）
+- 課題の管理画面のテストは、実行ごとに `e2e-exam-…` の課題を画面で作って公開し、その課題への受験の発行、CLI で新しい版を投入した後の作り直し、保存していない変更の確認を確かめる。課題は終了時に IAM の権限で削除する（`@provenix/admin-cli/testing` の `deleteE2eExam`。dev の `e2e-exam-` で始まる課題だけ消せる）
 - 課題 `exams/sample-2026` を投入する（内容が同じなら何もしない）
 - **CSP の違反**：各テストで開いた画面の `securitypolicyviolation` を集め、1 件でもあればそのテストを失敗にする（`openPage` の後片付けで、`expect.soft` で確かめる。テスト本体の失敗と違反の両方が報告に出る）。失敗のメッセージには、違反した項目（`violatedDirective`）・読み込もうとしたもの（`blockedURI`）・画面を出す。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）や、ライブラリの追加・外部への通信で CSP の許可を足し忘れたことに気づくため
-  - ローカルの SPA（`HACCOLI_E2E_BASE_URL=http://localhost:5173`）には CSP が付かないため、違反は常に 0 件になり、確かめられない。CSP に関わる変更は、dev にデプロイした後の `npm run e2e` で確かめる
+  - ローカルの SPA（`PROVENIX_E2E_BASE_URL=http://localhost:5173`）には CSP が付かないため、違反は常に 0 件になり、確かめられない。CSP に関わる変更は、dev にデプロイした後の `npm run e2e` で確かめる
   - ブラウザは Chromium（`Desktop Chrome`）だけ。画面はエンジンで差が出やすい機能（Worker・`eval`）を使っていないため、WebKit（Safari）は足していない（`blob:` は採点結果の CSV のダウンロードにだけ使う）
 - 通常の CI（`npm test`）には含めない。失敗時のスクリーンショットとトレースは `packages/e2e/test-results/` に出る。トレースにはセッション ID（Cookie）を含む通信が残るため、共有しない（確認後に削除する）
 
@@ -60,7 +60,7 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 | `master`  | prod       | push で自動デプロイ（Environment の承認設定を推奨） |
 
 - `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも master からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
-- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Haccoli`・`Haccoli-ci` を dev・prod の両方の設定で）
+- `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Provenix`・`Provenix-ci` を dev・prod の両方の設定で）
 - `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。使い方は「[コメントから Claude に頼む](#コメントから-claude-に頼む)」
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
@@ -68,7 +68,7 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 ### 初回セットアップ（環境ごとに 1 回、管理者がローカルで実施）
 
 前提: AWS 認証情報（`aws configure sso` → `aws sso login --profile <profile>`、`export AWS_PROFILE=<profile>`）。
-リージョンは既定で `ap-northeast-1`（変更する場合は CDK・CLI とも `HACCOLI_REGION` を設定）。
+リージョンは既定で `ap-northeast-1`（変更する場合は CDK・CLI とも `PROVENIX_REGION` を設定）。
 
 #### 1. SES の送信元アドレスを検証する
 
@@ -88,14 +88,14 @@ SES がサンドボックスの間は **受信者のアドレスも検証が必�
 # （ロールは GitHub の Environment ごとに信頼する。prod の手順は docs/runbook.md 4 章）
 npm ci
 # デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
-export HACCOLI_ACCOUNT_ID=<ACCOUNT_ID>
+export PROVENIX_ACCOUNT_ID=<ACCOUNT_ID>
 # bootstrap もアプリを読み込むため、-c env・-c ci が要る（ブートストラップの内容には影響しない）
 npm run cdk -- bootstrap aws://<ACCOUNT_ID>/ap-northeast-1 -c env=dev -c ci=true
-npm run cdk -- deploy Haccoli-ci -c env=dev -c ci=true
+npm run cdk -- deploy Provenix-ci -c env=dev -c ci=true
 # 出力 DeployRoleArn を控える
 ```
 
-dev と prod は別の AWS アカウントに作り、スタック名（`Haccoli` / `Haccoli-ci`）とリソース名はどちらも同じにする。デプロイ先のアカウント ID（`HACCOLI_ACCOUNT_ID` または `-c account=...`）と環境の設定（`-c env=dev|prod`）はどちらも必須で、認証情報のアカウントが `HACCOLI_ACCOUNT_ID` と違えば CDK がデプロイを拒む（取り違えて別の環境のスタックを上書きしないため）。GitHub Actions では、`AWS_ROLE_ARN` のアカウントを使う。
+dev と prod は別の AWS アカウントに作り、スタック名（`Provenix` / `Provenix-ci`）とリソース名はどちらも同じにする。デプロイ先のアカウント ID（`PROVENIX_ACCOUNT_ID` または `-c account=...`）と環境の設定（`-c env=dev|prod`）はどちらも必須で、認証情報のアカウントが `PROVENIX_ACCOUNT_ID` と違えば CDK がデプロイを拒む（取り違えて別の環境のスタックを上書きしないため）。GitHub Actions では、`AWS_ROLE_ARN` のアカウントを使う。
 
 AWS アカウントに GitHub の OIDC プロバイダが既にある場合（例: 他のシステムと共用している dev のアカウント）は
 `-c oidcProviderArn=arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付ける。
@@ -104,15 +104,15 @@ AWS アカウントに GitHub の OIDC プロバイダが既にある場合（�
 
 リポジトリの Settings → Environments で `dev`（prod の場合は `prod`）を作成し、以下を設定する。
 
-| 種別                  | 名前                          | 値                                                                                                                                                  |
-| --------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Variable              | `AWS_ROLE_ARN`                | 手順 2 の `DeployRoleArn`                                                                                                                           |
-| Variable              | `HACCOLI_FROM_EMAIL`          | 手順 1 で検証した送信元アドレス                                                                                                                     |
-| Variable（prod のみ） | `HACCOLI_ALARM_EMAIL`         | アラームの通知先（prod は必須。未設定だとデプロイが失敗する）                                                                                       |
-| Variable（任意）      | `HACCOLI_SES_VERIFIED_DOMAIN` | 送信元をドメイン単位で SES に認証した場合のドメイン。`HACCOLI_FROM_EMAIL` は @ 以降がこのドメインと完全に一致するアドレスにする（サブドメイン不可） |
-| Variable（任意）      | `HACCOLI_REGION`              | 既定 `ap-northeast-1`                                                                                                                               |
-| Deployment branches   | —                             | dev: `develop`、prod: `master` のみに制限                                                                                                           |
-| Required reviewers    | —                             | prod は設定を推奨                                                                                                                                   |
+| 種別                  | 名前                           | 値                                                                                                                                                   |
+| --------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable              | `AWS_ROLE_ARN`                 | 手順 2 の `DeployRoleArn`                                                                                                                            |
+| Variable              | `PROVENIX_FROM_EMAIL`          | 手順 1 で検証した送信元アドレス                                                                                                                      |
+| Variable（prod のみ） | `PROVENIX_ALARM_EMAIL`         | アラームの通知先（prod は必須。未設定だとデプロイが失敗する）                                                                                        |
+| Variable（任意）      | `PROVENIX_SES_VERIFIED_DOMAIN` | 送信元をドメイン単位で SES に認証した場合のドメイン。`PROVENIX_FROM_EMAIL` は @ 以降がこのドメインと完全に一致するアドレスにする（サブドメイン不可） |
+| Variable（任意）      | `PROVENIX_REGION`              | 既定 `ap-northeast-1`                                                                                                                                |
+| Deployment branches   | —                              | dev: `develop`、prod: `master` のみに制限                                                                                                            |
+| Required reviewers    | —                              | prod は設定を推奨                                                                                                                                    |
 
 #### 4. デプロイ
 
@@ -133,16 +133,16 @@ npm run admin -- -e dev candidate:list
 ### ローカルからのデプロイ（緊急時など）
 
 ```bash
-export HACCOLI_FROM_EMAIL=sender@example.com
-export HACCOLI_ACCOUNT_ID=<DEV_ACCOUNT_ID>
-npm run deploy -- Haccoli -c env=dev
+export PROVENIX_FROM_EMAIL=sender@example.com
+export PROVENIX_ACCOUNT_ID=<DEV_ACCOUNT_ID>
+npm run deploy -- Provenix -c env=dev
 
 # prod はアラームの通知先も必須
-export HACCOLI_ALARM_EMAIL=ops@example.com
+export PROVENIX_ALARM_EMAIL=ops@example.com
 # 送信元をドメイン単位で認証している場合は、ドメインも必ず指定する（指定しないとアドレスの ID に切り替わる）
-export HACCOLI_SES_VERIFIED_DOMAIN=recruit.example.co.jp
-export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
-npm run deploy -- Haccoli -c env=prod
+export PROVENIX_SES_VERIFIED_DOMAIN=recruit.example.co.jp
+export PROVENIX_ACCOUNT_ID=<PROD_ACCOUNT_ID>
+npm run deploy -- Provenix -c env=prod
 ```
 
 prod の初回デプロイ後、通知先に SNS の確認メールが届く。リンクを承認するまでアラームは通知されない。
@@ -152,7 +152,7 @@ prod の初回デプロイ後、通知先に SNS の確認メールが届く。�
 
 ```bash
 # /api はデプロイ済み環境へプロキシする（WebUrl を指定）。ログインは API 経由で、Cookie は localhost に付く
-HACCOLI_WEB_URL=https://xxxx.cloudfront.net npm run web:dev   # http://localhost:5173
+PROVENIX_WEB_URL=https://xxxx.cloudfront.net npm run web:dev   # http://localhost:5173
 ```
 
 ## コメントから Claude に頼む

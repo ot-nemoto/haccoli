@@ -10,7 +10,7 @@ import { Template } from "aws-cdk-lib/assertions";
  * outdir を指定しない App は、OS の一時ディレクトリに合成結果（cdk.out*）を作って残すため、ここで指定する
  */
 export function synthTemplate(build: (app: App, webDistDir: string) => Stack): Template {
-  const root = mkdtempSync(join(tmpdir(), "haccoli-synth-"));
+  const root = mkdtempSync(join(tmpdir(), "provenix-synth-"));
   try {
     const webDistDir = join(root, "web");
     mkdirSync(webDistDir);

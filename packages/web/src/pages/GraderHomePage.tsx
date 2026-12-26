@@ -6,7 +6,7 @@ import {
   type GraderAssignmentSummary,
   type GraderAttemptListItem,
   type GraderAttemptListResponse,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { messageOf } from "../api.js";

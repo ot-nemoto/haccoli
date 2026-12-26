@@ -8,7 +8,7 @@ import {
   saveAnswer,
   startAttempt,
   submitAttempt,
-} from "@haccoli/core";
+} from "@provenix/core";
 import {
   type CandidateAttemptDetail,
   type CandidateAttemptSummary,
@@ -17,8 +17,8 @@ import {
   type SubmitResponse,
   toCandidateSection,
   type UploadUrlResponse,
-} from "@haccoli/shared";
-import { saveAnswerRequestSchema, uploadUrlRequestSchema } from "@haccoli/shared/schemas";
+} from "@provenix/shared";
+import { saveAnswerRequestSchema, uploadUrlRequestSchema } from "@provenix/shared/schemas";
 import { Hono } from "hono";
 import type { AppEnv } from "./auth.js";
 import type { ApiDeps } from "./deps.js";

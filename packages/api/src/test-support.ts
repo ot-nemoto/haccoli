@@ -1,5 +1,5 @@
-import type { LoginSession, Role, SessionStore } from "@haccoli/core";
-import { REQUEST_HEADER, SESSION_COOKIE } from "@haccoli/shared";
+import type { LoginSession, Role, SessionStore } from "@provenix/core";
+import { REQUEST_HEADER, SESSION_COOKIE } from "@provenix/shared";
 import { ORIGIN_HEADER } from "./auth.js";
 import type { LoginService } from "./login.js";
 

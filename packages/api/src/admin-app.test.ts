@@ -16,7 +16,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { FileStore } from "@haccoli/core";
+import type { FileStore } from "@provenix/core";
 import { mockClient } from "aws-sdk-client-mock";
 import { handle } from "hono/aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";

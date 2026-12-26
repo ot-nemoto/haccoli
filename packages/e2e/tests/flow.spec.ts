@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { Context } from "@haccoli/admin-cli/context";
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
 import {
   type Actor,
   assignGrader,

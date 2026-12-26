@@ -1,6 +1,6 @@
 import type { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import type { FileStore, SessionStore } from "@haccoli/core";
+import type { FileStore, SessionStore } from "@provenix/core";
 import type { LoginService } from "./login.js";
 
 /** 2 つの API の Lambda に共通の依存 */

@@ -1,4 +1,4 @@
-import { ATTEMPT_STATUSES } from "@haccoli/shared";
+import { ATTEMPT_STATUSES } from "@provenix/shared";
 import { describe, expect, it } from "vitest";
 import {
   actorLabel,

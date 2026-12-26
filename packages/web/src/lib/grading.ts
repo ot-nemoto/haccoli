@@ -1,4 +1,4 @@
-import type { Evaluation } from "@haccoli/shared";
+import type { Evaluation } from "@provenix/shared";
 
 /** 評価の設定の表示（例：「5 段階・コメント欄あり」。docs/design.md §15.2） */
 export function evaluationLabel(e: Evaluation): string {

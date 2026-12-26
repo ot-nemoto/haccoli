@@ -48,7 +48,7 @@ const readIfExists = (path: string) => (existsSync(path) ? readFileSync(path, "u
 describe("ワークフローからの実行（node で直接動かす）", () => {
   const script = fileURLToPath(new URL("../lib/deploy-env.ts", import.meta.url));
   const run = (vars: Record<string, string>) => {
-    const dir = mkdtempSync(join(tmpdir(), "haccoli-deploy-env-"));
+    const dir = mkdtempSync(join(tmpdir(), "provenix-deploy-env-"));
     const output = join(dir, "output");
     try {
       const stdout = execFileSync(process.execPath, [script], {

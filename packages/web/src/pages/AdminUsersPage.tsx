@@ -5,7 +5,7 @@ import {
   ROLE_LABELS,
   type Role,
   type StaffRole,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { messageOf } from "../api.js";
 import { useAuth } from "../auth/AuthContext.js";

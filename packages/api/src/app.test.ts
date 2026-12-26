@@ -112,7 +112,7 @@ describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", (
         message: "ログインの有効期限が切れました。再度ログインしてください。",
       },
     });
-    expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-haccoli_session=; Max-Age=0; Path=\//);
+    expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-provenix_session=; Max-Age=0; Path=\//);
     expect(ddbMock.commandCalls(GetCommand)).toHaveLength(0);
   });
 
@@ -131,7 +131,9 @@ describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", (
       expect(sessions.deleted).toContain(sid);
       expect(await sessions.get(sid)).toBeUndefined();
       // 使えない Cookie をブラウザに残さない
-      expect(res.headers.get("Set-Cookie")).toMatch(/^__Host-haccoli_session=; Max-Age=0; Path=\//);
+      expect(res.headers.get("Set-Cookie")).toMatch(
+        /^__Host-provenix_session=; Max-Age=0; Path=\//,
+      );
     }
   });
 
@@ -185,8 +187,8 @@ describe("CloudFront を通った要求だけを受け付ける（§17.4）", ()
     const sid = sessions.add("sub-c", ["candidate"]);
     for (const value of [undefined, "wrong", `${TEST_ORIGIN_SECRET}x`]) {
       const headers = requestHeaders(sid, "POST");
-      if (value === undefined) delete headers["X-Haccoli-Origin"];
-      else headers["X-Haccoli-Origin"] = value;
+      if (value === undefined) delete headers["X-Provenix-Origin"];
+      else headers["X-Provenix-Origin"] = value;
       const app = makeApp();
       expect((await app.request("/api/me", { headers })).status).toBe(403);
       const start = await app.request("/api/auth/start", {
@@ -207,7 +209,7 @@ describe("CSRF の対策（§17.6）", () => {
     const sid = sessions.add("sub-c", ["candidate"]);
     for (const path of ["/api/auth/start", "/api/auth/verify", "/api/auth/logout", "/api/me"]) {
       const headers = requestHeaders(sid, "POST");
-      delete headers["X-Haccoli-Request"];
+      delete headers["X-Provenix-Request"];
       const res = await makeApp().request(path, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
@@ -222,7 +224,7 @@ describe("CSRF の対策（§17.6）", () => {
   it("値が 1 でなければ 403。GET は独自のヘッダーが無くても通る", async () => {
     ddbMock.on(GetCommand).resolves({ Item: candidate });
     const sid = sessions.add("sub-c", ["candidate"]);
-    const headers = { ...requestHeaders(sid, "POST"), "X-Haccoli-Request": "true" };
+    const headers = { ...requestHeaders(sid, "POST"), "X-Provenix-Request": "true" };
     expect((await makeApp().request("/api/auth/logout", { method: "POST", headers })).status).toBe(
       403,
     );
@@ -277,7 +279,7 @@ describe("ログインの API（§17.2）", () => {
     ]);
     const cookie = res.headers.get("Set-Cookie") ?? "";
     const id = sessions.created[0]?.id;
-    expect(cookie).toBe(`__Host-haccoli_session=${id}; Path=/; HttpOnly; Secure; SameSite=Strict`);
+    expect(cookie).toBe(`__Host-provenix_session=${id}; Path=/; HttpOnly; Secure; SameSite=Strict`);
     // ブラウザを閉じたら消える（期限を付けない）
     expect(cookie).not.toMatch(/Max-Age|Expires/i);
   });
@@ -352,7 +354,7 @@ describe("ログインの API（§17.2）", () => {
     expect(res.status).toBe(204);
     expect(sessions.deleted).toEqual([sid]);
     expect(res.headers.get("Set-Cookie")).toMatch(
-      /^__Host-haccoli_session=; Max-Age=0; Path=\/; HttpOnly; Secure; SameSite=Strict/,
+      /^__Host-provenix_session=; Max-Age=0; Path=\/; HttpOnly; Secure; SameSite=Strict/,
     );
     expect((await post("/api/auth/logout", {})).status).toBe(204);
   });
@@ -391,8 +393,8 @@ describe("Lambda のイベント（HTTP API のペイロード v2）", () => {
       cookies: opts.cookies,
       headers: {
         host: "example.cloudfront.net",
-        "x-haccoli-origin": TEST_ORIGIN_SECRET,
-        ...(method === "GET" ? {} : { "x-haccoli-request": "1" }),
+        "x-provenix-origin": TEST_ORIGIN_SECRET,
+        ...(method === "GET" ? {} : { "x-provenix-request": "1" }),
         ...(opts.body ? { "content-type": "application/json" } : {}),
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -413,7 +415,7 @@ describe("Lambda のイベント（HTTP API のペイロード v2）", () => {
     const handler = handle(makeApp());
     const sid = sessions.add("sub-c", ["candidate"]);
     const me = (await handler(
-      lambdaEvent("GET", "/api/me", { cookies: [`other=1`, `__Host-haccoli_session=${sid}`] }),
+      lambdaEvent("GET", "/api/me", { cookies: [`other=1`, `__Host-provenix_session=${sid}`] }),
     )) as { statusCode: number };
     expect(me.statusCode).toBe(200);
 
@@ -425,7 +427,7 @@ describe("Lambda のイベント（HTTP API のペイロード v2）", () => {
     )) as { statusCode: number; cookies?: string[]; headers: Record<string, string> };
     expect(res.statusCode).toBe(200);
     expect(res.cookies).toEqual([
-      `__Host-haccoli_session=${sessions.created[0]?.id}; Path=/; HttpOnly; Secure; SameSite=Strict`,
+      `__Host-provenix_session=${sessions.created[0]?.id}; Path=/; HttpOnly; Secure; SameSite=Strict`,
     ]);
     expect(res.headers["set-cookie"]).toBeUndefined();
   });

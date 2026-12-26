@@ -2,14 +2,14 @@ import { RemovalPolicy } from "aws-cdk-lib";
 import { Match, type Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type EnvConfig, loadConfig } from "../lib/config.js";
-import { HaccoliStack } from "../lib/haccoli-stack.js";
 import { SES_BOUNCE_RATE_THRESHOLD, SES_COMPLAINT_RATE_THRESHOLD } from "../lib/monitoring.js";
+import { ProvenixStack } from "../lib/provenix-stack.js";
 import { synthTemplate } from "./synth.js";
 
 function synth(config: EnvConfig): Template {
   return synthTemplate(
     (app, webDistDir) =>
-      new HaccoliStack(app, "Haccoli", {
+      new ProvenixStack(app, "Provenix", {
         env: { account: "123456789012", region: "ap-northeast-1" },
         webDistDir,
         config,
@@ -37,11 +37,11 @@ describe("監視（prod）", () => {
       .map((a) => a.Properties.AlarmName)
       .sort();
     expect(names).toEqual([
-      "haccoli-admin-lambda-errors",
-      "haccoli-api-5xx",
-      "haccoli-api-lambda-errors",
-      "haccoli-ses-bounce-rate",
-      "haccoli-ses-complaint-rate",
+      "provenix-admin-lambda-errors",
+      "provenix-api-5xx",
+      "provenix-api-lambda-errors",
+      "provenix-ses-bounce-rate",
+      "provenix-ses-complaint-rate",
     ]);
   });
 
@@ -118,7 +118,7 @@ describe("監視（SNS のポリシー）", () => {
     });
   });
 
-  it("発行を許すのは、このスタックの 5 つのアラームだけ（共用のアカウントの haccoli- で始まる別のアラームは除く）", () => {
+  it("発行を許すのは、このスタックの 5 つのアラームだけ（共用のアカウントの provenix- で始まる別のアラームは除く）", () => {
     const [policy] = Object.values(prod.findResources("AWS::SNS::TopicPolicy"));
     const allow = policy?.Properties.PolicyDocument.Statement.find(
       (st: { Sid?: string }) => st.Sid === "AllowCloudWatchAlarms",
@@ -141,8 +141,8 @@ describe("loadConfig", () => {
   const ctx = (values: Record<string, string>) => (key: string) => values[key];
 
   it("prod で通知先がなければエラー、dev は不要。空文字は未指定として扱う", () => {
-    const prev = process.env.HACCOLI_ALARM_EMAIL;
-    delete process.env.HACCOLI_ALARM_EMAIL;
+    const prev = process.env.PROVENIX_ALARM_EMAIL;
+    delete process.env.PROVENIX_ALARM_EMAIL;
     try {
       expect(() => loadConfig(ctx({ env: "prod", fromEmail: "a@example.com" }))).toThrow(
         /alarmEmail/,
@@ -154,13 +154,13 @@ describe("loadConfig", () => {
         loadConfig(ctx({ env: "prod", fromEmail: "a@example.com", alarmEmail: "o@example.com" }))
           .alarmEmail,
       ).toBe("o@example.com");
-      process.env.HACCOLI_ALARM_EMAIL = "env@example.com";
+      process.env.PROVENIX_ALARM_EMAIL = "env@example.com";
       expect(
         loadConfig(ctx({ env: "prod", fromEmail: "a@example.com", alarmEmail: "" })).alarmEmail,
       ).toBe("env@example.com");
-      delete process.env.HACCOLI_ALARM_EMAIL;
+      delete process.env.PROVENIX_ALARM_EMAIL;
     } finally {
-      if (prev !== undefined) process.env.HACCOLI_ALARM_EMAIL = prev;
+      if (prev !== undefined) process.env.PROVENIX_ALARM_EMAIL = prev;
     }
   });
 });

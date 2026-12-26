@@ -16,7 +16,7 @@
 - 管理 CLI はリポジトリのルートで実行します。`npm ci` を済ませておきます。
 - AWS の認証情報は、AWS SDK の通常の解決順（`AWS_PROFILE`・SSO・環境変数）で読み込まれます。対象環境のアカウントにログインしてから実行します。
 - 以下では環境を `<env>`（`dev` または `prod`）と書きます。
-- リージョンは既定で `ap-northeast-1` です。変える場合は、CLI の実行時にも `HACCOLI_REGION` を設定します。
+- リージョンは既定で `ap-northeast-1` です。変える場合は、CLI の実行時にも `PROVENIX_REGION` を設定します。
 
 ```bash
 npm run admin -- -e <env> <command> [options]
@@ -24,11 +24,11 @@ npm run admin -- -e <env> <command> [options]
 
 - prod に対する変更操作では、実行前に確認を求められます。`-y` で省略できますが、通常は付けません。
 - `user:purge` は dev でも確認を求めます（`-y` で省略できますが、元に戻せない操作なので付けません）。
-- dev と prod は別の AWS アカウントにあり、スタック名（`Haccoli`）・リソース名はどちらも同じです。どちらを操作するかは認証情報（`AWS_PROFILE` など）のアカウントで決まります。`-e` とそのアカウントのスタックの環境が違うときは、CLI は何もせずに止まります。
+- dev と prod は別の AWS アカウントにあり、スタック名（`Provenix`）・リソース名はどちらも同じです。どちらを操作するかは認証情報（`AWS_PROFILE` など）のアカウントで決まります。`-e` とそのアカウントのスタックの環境が違うときは、CLI は何もせずに止まります。
 - 画面の URL（`WebUrl`）は、デプロイジョブのサマリーか、次のコマンドで確かめます。
 
 ```bash
-aws cloudformation describe-stacks --stack-name Haccoli \
+aws cloudformation describe-stacks --stack-name Provenix \
   --query "Stacks[0].Outputs[?OutputKey=='WebUrl'].OutputValue" --output text
 ```
 
@@ -256,15 +256,15 @@ npm run admin -- -e <env> audit:list --month 2026-11 --action attempt.issue
 
 ## 3. アラームへの対応
 
-prod には次の 5 つのアラームがあります。発生時と復旧時に、`HACCOLI_ALARM_EMAIL` のアドレスへ SNS からメールが届きます。dev にはアラームがないので、CloudWatch Logs で確かめます。
+prod には次の 5 つのアラームがあります。発生時と復旧時に、`PROVENIX_ALARM_EMAIL` のアドレスへ SNS からメールが届きます。dev にはアラームがないので、CloudWatch Logs で確かめます。
 
-| アラーム                      | 条件                                              | 影響                                                 |
-| ----------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
-| `haccoli-api-5xx`             | API の 5xx が 5 分間に 1 件以上                   | 候補者が受験・提出できない可能性                     |
-| `haccoli-api-lambda-errors`   | API の Lambda のエラーが 5 分間に 1 件以上        | 同上（例外・タイムアウト）                           |
-| `haccoli-admin-lambda-errors` | 管理者 API の Lambda のエラーが 5 分間に 1 件以上 | 管理画面の操作が失敗する可能性（例外・タイムアウト） |
-| `haccoli-ses-bounce-rate`     | SES のバウンス率が 4% 以上                        | 5% で審査、10% で送信停止（全員ログイン不可）        |
-| `haccoli-ses-complaint-rate`  | SES の苦情率が 0.08% 以上                         | 0.1% で審査、0.5% で送信停止                         |
+| アラーム                       | 条件                                              | 影響                                                 |
+| ------------------------------ | ------------------------------------------------- | ---------------------------------------------------- |
+| `provenix-api-5xx`             | API の 5xx が 5 分間に 1 件以上                   | 候補者が受験・提出できない可能性                     |
+| `provenix-api-lambda-errors`   | API の Lambda のエラーが 5 分間に 1 件以上        | 同上（例外・タイムアウト）                           |
+| `provenix-admin-lambda-errors` | 管理者 API の Lambda のエラーが 5 分間に 1 件以上 | 管理画面の操作が失敗する可能性（例外・タイムアウト） |
+| `provenix-ses-bounce-rate`     | SES のバウンス率が 4% 以上                        | 5% で審査、10% で送信停止（全員ログイン不可）        |
+| `provenix-ses-complaint-rate`  | SES の苦情率が 0.08% 以上                         | 0.1% で審査、0.5% で送信停止                         |
 
 ### 3.1 共通
 
@@ -276,11 +276,11 @@ prod には次の 5 つのアラームがあります。発生時と復旧時に
 
 API の 1 回の失敗で、2 つのアラーム（5xx と Lambda のエラー）が同時に鳴ることがあります。まとめて 1 件として対応します。
 
-1. API の Lambda のロググループを調べます。`haccoli-admin-lambda-errors` のとき、または 5xx のルートが `/api/admin/` で始まるときは、管理者 API の Lambda（出力 `AdminApiFunctionName`）を調べます。
+1. API の Lambda のロググループを調べます。`provenix-admin-lambda-errors` のとき、または 5xx のルートが `/api/admin/` で始まるときは、管理者 API の Lambda（出力 `AdminApiFunctionName`）を調べます。
 
    ```bash
    # 管理者 API のときは ApiFunctionName を AdminApiFunctionName にする
-   fn=$(aws cloudformation describe-stacks --stack-name Haccoli \
+   fn=$(aws cloudformation describe-stacks --stack-name Provenix \
      --query "Stacks[0].Outputs[?OutputKey=='ApiFunctionName'].OutputValue" --output text)
    aws lambda get-function-configuration --function-name "$fn" \
      --query LoggingConfig.LogGroup --output text
@@ -358,7 +358,7 @@ prod は dev とは別の AWS アカウントに作ります。初回に 1 回�
 | 送信元メールドメイン   | 未定                    |
 | アラームの通知先       | 決定済み                |
 
-送信元ドメインを使う場合は、`HACCOLI_FROM_EMAIL` を @ 以降がそのドメインと完全に一致するアドレス（サブドメイン不可）にし、ドメインを `HACCOLI_SES_VERIFIED_DOMAIN` で渡します（4.4）。ドメインが一致しないとデプロイが失敗します。
+送信元ドメインを使う場合は、`PROVENIX_FROM_EMAIL` を @ 以降がそのドメインと完全に一致するアドレス（サブドメイン不可）にし、ドメインを `PROVENIX_SES_VERIFIED_DOMAIN` で渡します（4.4）。ドメインが一致しないとデプロイが失敗します。
 
 ### 4.1 SES の送信元ドメインを認証する
 
@@ -407,29 +407,29 @@ prod は dev とは別の AWS アカウントに作ります。初回に 1 回�
 ```bash
 npm ci
 # デプロイ先のアカウント ID（必須）。認証情報のアカウントと違えば CDK がデプロイを拒む
-export HACCOLI_ACCOUNT_ID=<PROD_ACCOUNT_ID>
+export PROVENIX_ACCOUNT_ID=<PROD_ACCOUNT_ID>
 # bootstrap もアプリを読み込むため、-c env・-c ci が要る（ブートストラップの内容には影響しない）。
-# 別のリージョンにする場合は、そのリージョンを指定し HACCOLI_REGION も設定する
+# 別のリージョンにする場合は、そのリージョンを指定し PROVENIX_REGION も設定する
 npm run cdk -- bootstrap aws://<PROD_ACCOUNT_ID>/ap-northeast-1 -c env=prod -c ci=true
-npm run cdk -- deploy Haccoli-ci -c env=prod -c ci=true
+npm run cdk -- deploy Provenix-ci -c env=prod -c ci=true
 # 出力 DeployRoleArn を控える
 ```
 
-prod のアカウントに GitHub の OIDC プロバイダが既にある場合（1 アカウントに 1 つしか作れない）は、`deploy Haccoli-ci` に `-c oidcProviderArn=arn:aws:iam::<PROD_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付けます。付けないと、新しく作ろうとしてデプロイが失敗します。
+prod のアカウントに GitHub の OIDC プロバイダが既にある場合（1 アカウントに 1 つしか作れない）は、`deploy Provenix-ci` に `-c oidcProviderArn=arn:aws:iam::<PROD_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com` を付けます。付けないと、新しく作ろうとしてデプロイが失敗します。
 
 ### 4.4 GitHub の Environment を設定する
 
 リポジトリの Settings → Environments に `prod` を作り、次を設定します。
 
-| 種別                | 名前                          | 値                                                                               |
-| ------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
-| Variable            | `AWS_ROLE_ARN`                | 4.3 の `DeployRoleArn`                                                           |
-| Variable            | `HACCOLI_FROM_EMAIL`          | 送信元アドレス（@ 以降が 4.1 のドメイン。例: `no-reply@recruit.example.co.jp`）  |
-| Variable            | `HACCOLI_SES_VERIFIED_DOMAIN` | 4.1 のドメイン（例: `recruit.example.co.jp`）                                    |
-| Variable            | `HACCOLI_ALARM_EMAIL`         | アラームの通知先                                                                 |
-| Variable（任意）    | `HACCOLI_REGION`              | 既定 `ap-northeast-1`。変える場合は 4.3 のブートストラップも同じリージョンで行う |
-| Deployment branches | —                             | `master` のみ                                                                    |
-| Required reviewers  | —                             | 管理者を設定する                                                                 |
+| 種別                | 名前                           | 値                                                                               |
+| ------------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| Variable            | `AWS_ROLE_ARN`                 | 4.3 の `DeployRoleArn`                                                           |
+| Variable            | `PROVENIX_FROM_EMAIL`          | 送信元アドレス（@ 以降が 4.1 のドメイン。例: `no-reply@recruit.example.co.jp`）  |
+| Variable            | `PROVENIX_SES_VERIFIED_DOMAIN` | 4.1 のドメイン（例: `recruit.example.co.jp`）                                    |
+| Variable            | `PROVENIX_ALARM_EMAIL`         | アラームの通知先                                                                 |
+| Variable（任意）    | `PROVENIX_REGION`              | 既定 `ap-northeast-1`。変える場合は 4.3 のブートストラップも同じリージョンで行う |
+| Deployment branches | —                              | `master` のみ                                                                    |
+| Required reviewers  | —                              | 管理者を設定する                                                                 |
 
 ### 4.5 デプロイする
 
@@ -439,7 +439,7 @@ prod のアカウントに GitHub の OIDC プロバイダが既にある場合�
 
 ### 4.6 アラームの通知先を承認する
 
-1. 初回のデプロイ後、`HACCOLI_ALARM_EMAIL` に SNS の確認メール（AWS Notification - Subscription Confirmation）が届きます。本文のリンクを開いて承認します。承認するまで通知は届きません。
+1. 初回のデプロイ後、`PROVENIX_ALARM_EMAIL` に SNS の確認メール（AWS Notification - Subscription Confirmation）が届きます。本文のリンクを開いて承認します。承認するまで通知は届きません。
 2. 承認を確かめます。`SubscriptionArn` が `PendingConfirmation` でなければ完了です。
 
    ```bash
@@ -449,13 +449,13 @@ prod のアカウントに GitHub の OIDC プロバイダが既にある場合�
 3. アラームを一時的に発生状態にして、通知が届くことを確かめます。数分後に実際の値で再評価され、OK に戻ります。
 
    ```bash
-   aws cloudwatch set-alarm-state --alarm-name haccoli-api-5xx \
+   aws cloudwatch set-alarm-state --alarm-name provenix-api-5xx \
      --state-value ALARM --state-reason "通知の確認"
    ```
 
    発生時のメールが届けば完了です。復旧時のメールも届くことを確かめます。
 
-通知先を変えるときは、`HACCOLI_ALARM_EMAIL` を変えて再デプロイし、新しいアドレスで確認メールを承認します。
+通知先を変えるときは、`PROVENIX_ALARM_EMAIL` を変えて再デプロイし、新しいアドレスで確認メールを承認します。
 
 ### 4.7 動作を確かめる
 

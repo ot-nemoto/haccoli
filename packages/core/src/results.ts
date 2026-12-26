@@ -2,7 +2,7 @@ import {
   ADMIN_ATTEMPT_STATUS_LABELS,
   ASSIGNMENT_STATUS_LABELS,
   questionsOf,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import {
   type AssignmentRecord,
   type AttemptRecord,

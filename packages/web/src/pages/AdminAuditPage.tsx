@@ -5,7 +5,7 @@ import {
   type AuditAction,
   type AdminAuditPage as AuditPage,
   type AuditRecord,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { messageOf } from "../api.js";

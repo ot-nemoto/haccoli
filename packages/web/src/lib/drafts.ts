@@ -1,10 +1,10 @@
-import type { AnswerContent } from "@haccoli/shared";
+import type { AnswerContent } from "@provenix/shared";
 
 /**
  * 未保存の入力を sessionStorage に退避する（docs/design.md §7.2）。
  * ログインの期限切れで再ログインしても同じタブなら復元できる。タブを閉じれば消える。
  */
-const key = (attemptId: string, qid: string) => `haccoli.draft.${attemptId}.${qid}`;
+const key = (attemptId: string, qid: string) => `provenix.draft.${attemptId}.${qid}`;
 
 export interface Draft {
   content: AnswerContent;

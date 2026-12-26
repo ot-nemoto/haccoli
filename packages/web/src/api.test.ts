@@ -32,7 +32,7 @@ describe("apiFetch（docs/design.md §17.4・§17.6）", () => {
     const headers = init.headers as Record<string, string>;
     expect(headers.Authorization).toBeUndefined();
     // GET には CSRF のヘッダーを付けない
-    expect(headers["X-Haccoli-Request"]).toBeUndefined();
+    expect(headers["X-Provenix-Request"]).toBeUndefined();
   });
 
   it("書き込みの要求には CSRF の対策の独自のヘッダーを付ける", async () => {
@@ -41,7 +41,7 @@ describe("apiFetch（docs/design.md §17.4・§17.6）", () => {
       await apiFetch("/x", { method, body: "{}" });
     }
     for (const [, init] of fetch.mock.calls as unknown as [string, RequestInit][]) {
-      expect((init.headers as Record<string, string>)["X-Haccoli-Request"]).toBe("1");
+      expect((init.headers as Record<string, string>)["X-Provenix-Request"]).toBe("1");
     }
   });
 
@@ -51,7 +51,7 @@ describe("apiFetch（docs/design.md §17.4・§17.6）", () => {
     const [url, init] = initOf(fetch);
     expect(url).toBe("/api/auth/logout");
     expect(init.method).toBe("POST");
-    expect((init.headers as Record<string, string>)["X-Haccoli-Request"]).toBe("1");
+    expect((init.headers as Record<string, string>)["X-Provenix-Request"]).toBe("1");
 
     const login = mockFetch(() => json(200, { sub: "s", name: "n", roles: ["admin"] }));
     await verifyLogin({ email: "a@example.com", code: "123456", challenge: "c", screen: "admin" });

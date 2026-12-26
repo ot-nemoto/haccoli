@@ -55,12 +55,12 @@ jobs:
       id-token: write # OIDC で AWS ロールを引き受ける
     env:
       ENV_NAME: ${{ needs.resolve.outputs.env }}
-      HACCOLI_REGION: ${{ vars.HACCOLI_REGION || 'ap-northeast-1' }}
-      HACCOLI_FROM_EMAIL: ${{ vars.HACCOLI_FROM_EMAIL }}
+      PROVENIX_REGION: ${{ vars.PROVENIX_REGION || 'ap-northeast-1' }}
+      PROVENIX_FROM_EMAIL: ${{ vars.PROVENIX_FROM_EMAIL }}
       # アラームの通知先（prod のみ必須）
-      HACCOLI_ALARM_EMAIL: ${{ vars.HACCOLI_ALARM_EMAIL }}
-      # 送信元をドメイン単位で SES に認証した場合のドメイン（任意。HACCOLI_FROM_EMAIL の @ 以降と完全に一致させる）
-      HACCOLI_SES_VERIFIED_DOMAIN: ${{ vars.HACCOLI_SES_VERIFIED_DOMAIN }}
+      PROVENIX_ALARM_EMAIL: ${{ vars.PROVENIX_ALARM_EMAIL }}
+      # 送信元をドメイン単位で SES に認証した場合のドメイン（任意。PROVENIX_FROM_EMAIL の @ 以降と完全に一致させる）
+      PROVENIX_SES_VERIFIED_DOMAIN: ${{ vars.PROVENIX_SES_VERIFIED_DOMAIN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -76,16 +76,16 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ env.HACCOLI_REGION }}
+          aws-region: ${{ env.PROVENIX_REGION }}
 
       - name: CDK deploy
         env:
           AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
         # デプロイ先のアカウントは、引き受けたロールのアカウント。ロールは GitHub の Environment
-        # ごとにしか信頼しない（Haccoli-ci）ので、環境とアカウントの組み合わせはここで決まる
+        # ごとにしか信頼しない（Provenix-ci）ので、環境とアカウントの組み合わせはここで決まる
         run: >-
-          HACCOLI_ACCOUNT_ID="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
-          npm run cdk -- deploy Haccoli
+          PROVENIX_ACCOUNT_ID="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
+          npm run cdk -- deploy Provenix
           -c env="$ENV_NAME"
           --require-approval never
           --outputs-file cdk-outputs.json
@@ -94,10 +94,10 @@ jobs:
         name: Show outputs
         working-directory: packages/infra
         run: |
-          url=$(jq -r '.Haccoli.WebUrl' cdk-outputs.json)
+          url=$(jq -r '.Provenix.WebUrl' cdk-outputs.json)
           echo "web_url=$url" >> "$GITHUB_OUTPUT"
           {
-            echo "### Haccoli（$ENV_NAME）"
+            echo "### Provenix（$ENV_NAME）"
             echo ""
             echo "| | URL |"
             echo "|---|---|"

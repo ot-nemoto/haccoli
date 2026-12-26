@@ -10,7 +10,7 @@ import {
   type SaveGradeResponse,
   sectionHeading,
   unevaluatedQuestions,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, messageOf } from "../api.js";

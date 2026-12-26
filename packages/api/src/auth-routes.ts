@@ -1,6 +1,6 @@
-import { getUserBySub, normalizeEmail } from "@haccoli/core";
-import { type LoginStartResponse, type MeResponse, SESSION_COOKIE } from "@haccoli/shared";
-import { loginStartRequestSchema, loginVerifyRequestSchema } from "@haccoli/shared/schemas";
+import { getUserBySub, normalizeEmail } from "@provenix/core";
+import { type LoginStartResponse, type MeResponse, SESSION_COOKIE } from "@provenix/shared";
+import { loginStartRequestSchema, loginVerifyRequestSchema } from "@provenix/shared/schemas";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import {

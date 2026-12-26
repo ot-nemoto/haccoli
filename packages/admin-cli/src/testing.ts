@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DeleteCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
-import { auditMonth } from "@haccoli/core";
+import { auditMonth } from "@provenix/core";
 import type { Context } from "./context.js";
 
 /**

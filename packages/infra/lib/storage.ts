@@ -7,7 +7,7 @@ import type { EnvConfig } from "./config.js";
  * リソースに依存しない固定の名前にする（循環参照の回避）。
  */
 export function submissionsBucketName(scope: Construct): string {
-  return `haccoli-submissions-${Stack.of(scope).account}`;
+  return `provenix-submissions-${Stack.of(scope).account}`;
 }
 
 export interface StorageProps {

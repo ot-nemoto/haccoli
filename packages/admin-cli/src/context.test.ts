@@ -8,10 +8,10 @@ const outputs = (envName: string) =>
   Object.entries({
     UserPoolId: "pool",
     UserPoolClientId: "client",
-    TableName: "haccoli",
-    AuditTableName: "haccoli-audit",
+    TableName: "provenix",
+    AuditTableName: "provenix-audit",
     WebUrl: "https://example.cloudfront.net",
-    SubmissionsBucket: "haccoli-submissions-123456789012",
+    SubmissionsBucket: "provenix-submissions-123456789012",
     ApiEndpoint: "https://abc.execute-api.ap-northeast-1.amazonaws.com",
     ApiFunctionName: "fn",
     EnvName: envName,
@@ -22,10 +22,10 @@ describe("スタックの出力", () => {
     expect(readStackOutputs(outputs("dev"), "dev")).toEqual({
       UserPoolId: "pool",
       UserPoolClientId: "client",
-      TableName: "haccoli",
-      AuditTableName: "haccoli-audit",
+      TableName: "provenix",
+      AuditTableName: "provenix-audit",
       WebUrl: "https://example.cloudfront.net",
-      SubmissionsBucket: "haccoli-submissions-123456789012",
+      SubmissionsBucket: "provenix-submissions-123456789012",
       ApiEndpoint: "https://abc.execute-api.ap-northeast-1.amazonaws.com",
     });
   });
@@ -51,14 +51,14 @@ describe("スタックの取得", () => {
     sts.reset();
   });
 
-  it("認証情報のアカウントにスタック Haccoli がなければ、確かめる点を示して止まる", async () => {
-    cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).rejects(
-      Object.assign(new Error("Stack with id Haccoli does not exist"), {
+  it("認証情報のアカウントにスタック Provenix がなければ、確かめる点を示して止まる", async () => {
+    cfn.on(DescribeStacksCommand, { StackName: "Provenix" }).rejects(
+      Object.assign(new Error("Stack with id Provenix does not exist"), {
         name: "ValidationError",
       }),
     );
     await expect(createContext("dev")).rejects.toThrow(
-      "認証情報のアカウント（リージョン ap-northeast-1）にスタック Haccoli がありません",
+      "認証情報のアカウント（リージョン ap-northeast-1）にスタック Provenix がありません",
     );
   });
 
@@ -70,10 +70,10 @@ describe("スタックの取得", () => {
   });
 
   it("変更操作の実行者（監査ログの actor）は、CLI を実行した IAM のプリンシパル", async () => {
-    cfn.on(DescribeStacksCommand, { StackName: "Haccoli" }).resolves({
+    cfn.on(DescribeStacksCommand, { StackName: "Provenix" }).resolves({
       Stacks: [
         {
-          StackName: "Haccoli",
+          StackName: "Provenix",
           CreationTime: new Date(),
           StackStatus: "CREATE_COMPLETE",
           Outputs: outputs("dev"),
@@ -88,8 +88,8 @@ describe("スタックの取得", () => {
       type: "iam",
       arn: "arn:aws:sts::123456789012:assumed-role/Admin/someone",
     });
-    expect(ctx.deps.tableName).toBe("haccoli");
-    expect(ctx.deps.auditTableName).toBe("haccoli-audit");
+    expect(ctx.deps.tableName).toBe("provenix");
+    expect(ctx.deps.auditTableName).toBe("provenix-audit");
 
     // 実行者が分からなければ、何も操作しない
     sts.on(GetCallerIdentityCommand).resolves({});

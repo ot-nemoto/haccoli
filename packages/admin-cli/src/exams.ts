@@ -8,8 +8,8 @@ import {
   listExams,
   loadExamDir,
   publishExam,
-} from "@haccoli/core";
-import { ATTEMPT_STATUSES, type AttemptStatus, questionsOf } from "@haccoli/shared";
+} from "@provenix/core";
+import { ATTEMPT_STATUSES, type AttemptStatus, questionsOf } from "@provenix/shared";
 import type { Command } from "commander";
 import { confirmIfProd } from "./confirm.js";
 import { createContext } from "./context.js";

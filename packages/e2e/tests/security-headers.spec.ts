@@ -4,11 +4,11 @@ import { devContext, SESSION_COOKIE } from "../src/fixture.js";
 /**
  * CloudFront が付けるセキュリティヘッダー（docs/design.md §10、packages/infra/lib/web.ts）。
  * 画面の CSP の違反の収集（openPage）は、ヘッダーが無くなったり緩んだりしても気づけないため、
- * デプロイ済みの応答でヘッダーそのものを確かめる。ローカルの SPA（HACCOLI_E2E_BASE_URL）には付かないので省く
+ * デプロイ済みの応答でヘッダーそのものを確かめる。ローカルの SPA（PROVENIX_E2E_BASE_URL）には付かないので省く
  */
 test.describe("セキュリティヘッダー", () => {
   test.skip(
-    Boolean(process.env.HACCOLI_E2E_BASE_URL),
+    Boolean(process.env.PROVENIX_E2E_BASE_URL),
     "ローカルの SPA には CloudFront のヘッダーが付かない",
   );
 
@@ -50,7 +50,7 @@ test.describe("セキュリティヘッダー", () => {
     const api = ctx.outputs.ApiEndpoint;
     expect((await request.get(`${api}/api/me`)).status()).toBe(403);
     const start = await request.post(`${api}/api/auth/start`, {
-      headers: { "X-Haccoli-Request": "1" },
+      headers: { "X-Provenix-Request": "1" },
       data: { email: "e2e-nobody@example.com" },
     });
     expect(start.status()).toBe(403);
@@ -71,7 +71,7 @@ test.describe("セキュリティヘッダー", () => {
     }
     // 独自のヘッダーを付ければ通る（ログアウトはセッションが無くても成功し、Cookie を消す）
     const logout = await request.post(`${web}/api/auth/logout`, {
-      headers: { "X-Haccoli-Request": "1" },
+      headers: { "X-Provenix-Request": "1" },
     });
     expect(logout.status()).toBe(204);
     expect(logout.headers()["set-cookie"]).toMatch(

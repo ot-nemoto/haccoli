@@ -1,4 +1,4 @@
-import type { ApiErrorCode } from "@haccoli/shared";
+import type { ApiErrorCode } from "@provenix/shared";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 /** ハンドラから投げると onError で ApiErrorBody 形式の JSON に変換される */

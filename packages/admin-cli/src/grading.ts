@@ -1,6 +1,6 @@
 import { closeSync, fchmodSync, openSync, writeSync } from "node:fs";
 import { resolve } from "node:path";
-import { assignGraders, exportResultsCsv } from "@haccoli/core";
+import { assignGraders, exportResultsCsv } from "@provenix/core";
 import type { Command } from "commander";
 import { confirmIfProd } from "./confirm.js";
 import { createContext } from "./context.js";

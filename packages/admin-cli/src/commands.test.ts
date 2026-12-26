@@ -31,8 +31,8 @@ const core = vi.hoisted(() => ({
   listAttempts: vi.fn(),
   listExams: vi.fn(),
 }));
-vi.mock("@haccoli/core", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@haccoli/core")>()),
+vi.mock("@provenix/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@provenix/core")>()),
   ...core,
 }));
 const cli = vi.hoisted(() => ({ createContext: vi.fn() }));
@@ -125,7 +125,7 @@ describe("コマンドと確認のつながり", () => {
    * 成功時の終わりは until で判定する
    */
   async function run(until: () => boolean, ...args: string[]) {
-    process.argv = ["node", "haccoli-admin", ...args];
+    process.argv = ["node", "provenix-admin", ...args];
     await import("./main.js");
     await vi.waitFor(() => {
       if (exit.mock.calls.length === 0 && !until()) throw new Error("実行中");
@@ -314,7 +314,7 @@ describe("コマンドと確認のつながり", () => {
     describe("result:export のファイル（個人情報を含む）", () => {
       let dir: string;
       beforeEach(() => {
-        dir = mkdtempSync(join(tmpdir(), "haccoli-cli-"));
+        dir = mkdtempSync(join(tmpdir(), "provenix-cli-"));
         core.exportResultsCsv.mockResolvedValue({ csv: "\uFEFFa,b\r\n", rows: 1 });
       });
       afterEach(() => rmSync(dir, { recursive: true, force: true }));

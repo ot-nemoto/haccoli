@@ -17,7 +17,7 @@ export class Data extends Construct {
     const key = (name: string) => ({ name, type: dynamodb.AttributeType.STRING });
 
     this.table = new dynamodb.TableV2(this, "Table", {
-      tableName: "haccoli",
+      tableName: "provenix",
       partitionKey: key("PK"),
       sortKey: key("SK"),
       billing: dynamodb.Billing.onDemand(),
@@ -33,7 +33,7 @@ export class Data extends Construct {
     });
 
     this.auditTable = new dynamodb.TableV2(this, "AuditTable", {
-      tableName: "haccoli-audit",
+      tableName: "provenix-audit",
       partitionKey: key("PK"),
       sortKey: key("SK"),
       billing: dynamodb.Billing.onDemand(),

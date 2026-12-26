@@ -29,7 +29,7 @@ export interface ApiProps {
 }
 
 /** CloudFront がオリジンへの要求に付ける秘密のヘッダー（packages/api/src/auth.ts と合わせる） */
-export const ORIGIN_HEADER = "X-Haccoli-Origin";
+export const ORIGIN_HEADER = "X-Provenix-Origin";
 
 /**
  * ログインのセッション（SESSION#…。docs/design.md §17.3）だけを消せる条件。
@@ -200,7 +200,7 @@ export class Api extends Construct {
     );
     this.expireFunction = expire;
     new scheduler.Schedule(this, "ExpireSchedule", {
-      description: "haccoli: expire attempts past deadline",
+      description: "provenix: expire attempts past deadline",
       schedule: scheduler.ScheduleExpression.rate(Duration.hours(1)),
       target: new targets.LambdaInvoke(expire, { retryAttempts: 2 }),
     });
@@ -208,8 +208,8 @@ export class Api extends Construct {
     // オーソライザーは付けない。Lambda が、CloudFront の秘密のヘッダーと Cookie のセッションを確かめる
     // （docs/design.md §17.4・§17.5）。ログインの API（/api/auth/*）は Cookie なしで通す
     this.httpApi = new apigw.HttpApi(this, "HttpApi", {
-      apiName: "haccoli",
-      description: "haccoli API (called via CloudFront /api/*)",
+      apiName: "provenix",
+      description: "provenix API (called via CloudFront /api/*)",
     });
     this.httpApi.addRoutes({
       path: "/api/{proxy+}",

@@ -5,7 +5,7 @@ import {
   type AdminIssueAttemptRequest,
   ATTEMPT_STATUSES,
   type AttemptStatus,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { messageOf } from "../api.js";

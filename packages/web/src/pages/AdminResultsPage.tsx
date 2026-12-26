@@ -1,4 +1,4 @@
-import type { AdminExam } from "@haccoli/shared";
+import type { AdminExam } from "@provenix/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { messageOf } from "../api.js";
 import { useApi } from "../auth/useApi.js";

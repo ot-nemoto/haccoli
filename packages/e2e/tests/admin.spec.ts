@@ -1,5 +1,5 @@
-import type { Context } from "@haccoli/admin-cli/context";
 import { expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
 import {
   openPage,
   prepareStaff,

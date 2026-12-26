@@ -1,4 +1,4 @@
-import type { AttemptStatus } from "@haccoli/shared";
+import type { AttemptStatus } from "@provenix/shared";
 
 /** DynamoDB シングルテーブルのキー定義（docs/design.md §6.1） */
 export const keys = {
