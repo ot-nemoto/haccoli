@@ -15,7 +15,7 @@ export class Auth extends Construct {
     super(scope, id);
 
     this.userPool = new cognito.UserPool(this, "UserPool", {
-      userPoolName: "haccoli",
+      userPoolName: "provenix",
       // Email OTP（パスワードレス）は Essentials 以上の機能プランが必要
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
       selfSignUpEnabled: false,

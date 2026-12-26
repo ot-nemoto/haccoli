@@ -6,7 +6,7 @@ import {
   ScanCommand,
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { ExamDraftDefinition } from "@haccoli/shared";
+import type { ExamDraftDefinition } from "@provenix/shared";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import { issueAttempt } from "./attempts.js";

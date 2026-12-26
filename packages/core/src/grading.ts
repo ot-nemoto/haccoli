@@ -14,7 +14,7 @@ import {
   type GraderAttemptListItem,
   questionsOf,
   unevaluatedQuestions,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { listGradableAttemptPage } from "./admin-attempts.js";
 import {
   type AnswerRecord,

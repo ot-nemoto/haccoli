@@ -3,7 +3,7 @@ import { Match, type Template } from "aws-cdk-lib/assertions";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CiStack } from "../lib/ci-stack.js";
 import { loadConfig } from "../lib/config.js";
-import { HaccoliStack } from "../lib/haccoli-stack.js";
+import { ProvenixStack } from "../lib/provenix-stack.js";
 import { synthTemplate } from "./synth.js";
 
 /**
@@ -15,9 +15,9 @@ const env = { account: ACCOUNT, region: "ap-northeast-1" };
 
 // loadConfig は環境変数も読む。デプロイ用に export したままでも結果が変わらないよう、外して実行する
 const ENV_KEYS = [
-  "HACCOLI_FROM_EMAIL",
-  "HACCOLI_ALARM_EMAIL",
-  "HACCOLI_SES_VERIFIED_DOMAIN",
+  "PROVENIX_FROM_EMAIL",
+  "PROVENIX_ALARM_EMAIL",
+  "PROVENIX_SES_VERIFIED_DOMAIN",
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 
@@ -29,7 +29,7 @@ function synth(envName: "dev" | "prod"): Template {
   };
   const config = loadConfig((key) => ctx[key]);
   return synthTemplate(
-    (app, webDistDir) => new HaccoliStack(app, "Haccoli", { env, webDistDir, config }),
+    (app, webDistDir) => new ProvenixStack(app, "Provenix", { env, webDistDir, config }),
   );
 }
 
@@ -56,7 +56,7 @@ const tablesOf = (t: Template) => {
 };
 const submissionsBucketOf = (t: Template) => {
   const [bucket] = resourcesOf(t, "AWS::S3::Bucket").filter(
-    (b) => b.Properties.BucketName === `haccoli-submissions-${ACCOUNT}`,
+    (b) => b.Properties.BucketName === `provenix-submissions-${ACCOUNT}`,
   );
   if (!bucket) throw new Error("提出ファイルのバケットがありません");
   return bucket;
@@ -75,7 +75,10 @@ describe("prod の保護（データを消さない）", () => {
     expect(pool?.Properties.DeletionProtection).toBe("ACTIVE");
     expect(pool?.DeletionPolicy).toBe("Retain");
     const tables = tablesOf(prod);
-    expect(tables.map((t) => t.Properties.TableName).sort()).toEqual(["haccoli", "haccoli-audit"]);
+    expect(tables.map((t) => t.Properties.TableName).sort()).toEqual([
+      "provenix",
+      "provenix-audit",
+    ]);
     for (const table of tables) {
       expect(table.Properties.Replicas[0].DeletionProtectionEnabled).toBe(true);
       expect(table.DeletionPolicy).toBe("Retain");
@@ -177,7 +180,7 @@ describe("CloudFront のセキュリティヘッダー（docs/design.md §10）"
     ]);
     // 接続先は自分と提出ファイルのバケットだけ（画面は Cognito を直接呼ばない。docs/design.md §17.9）
     expect(directives.find((d) => d.startsWith("connect-src"))).toBe(
-      `connect-src 'self' https://haccoli-submissions-${ACCOUNT}.s3.ap-northeast-1.amazonaws.com`,
+      `connect-src 'self' https://provenix-submissions-${ACCOUNT}.s3.ap-northeast-1.amazonaws.com`,
     );
     expect(csp).not.toMatch(/unsafe-eval|\*/);
   });
@@ -228,14 +231,14 @@ describe("提出ファイルの CORS（docs/design.md §6.2）", () => {
     expect(origins).toHaveLength(1);
     expect(JSON.stringify(origins)).not.toContain("localhost");
     prod.hasResourceProperties("AWS::S3::Bucket", {
-      BucketName: `haccoli-submissions-${ACCOUNT}`,
+      BucketName: `provenix-submissions-${ACCOUNT}`,
       CorsConfiguration: { CorsRules: [Match.objectLike({ AllowedOrigins: [cloudFrontOrigin] })] },
     });
   });
 
   it("dev は CloudFront のドメインと、ローカル開発（vite）の localhost:5173", () => {
     dev.hasResourceProperties("AWS::S3::Bucket", {
-      BucketName: `haccoli-submissions-${ACCOUNT}`,
+      BucketName: `provenix-submissions-${ACCOUNT}`,
       CorsConfiguration: {
         CorsRules: [
           Match.objectLike({ AllowedOrigins: [cloudFrontOrigin, "http://localhost:5173"] }),
@@ -249,7 +252,7 @@ describe("CI のデプロイ用ロール", () => {
   const ci = (envName: "dev" | "prod") =>
     synthTemplate(
       (app) =>
-        new CiStack(app, "Haccoli-ci", {
+        new CiStack(app, "Provenix-ci", {
           env,
           envName,
           subjectPrefixes: ["repo:owner/repo", "repo:owner@1/repo@2"],
@@ -351,7 +354,7 @@ describe("候補者・採点者の API と期限処理の Lambda の権限（足
         Resource: {
           "Fn::Join": [
             "",
-            ["arn:", { Ref: "AWS::Partition" }, `:s3:::haccoli-submissions-${ACCOUNT}/attempts/*`],
+            ["arn:", { Ref: "AWS::Partition" }, `:s3:::provenix-submissions-${ACCOUNT}/attempts/*`],
           ],
         },
       },
@@ -380,7 +383,7 @@ describe("API の認証（docs/design.md §17.4・§17.5）", () => {
     expect(withHeader).toHaveLength(1);
     expect(withHeader[0]?.OriginCustomHeaders).toHaveLength(1);
     const header = withHeader[0]?.OriginCustomHeaders?.[0];
-    expect(header?.HeaderName).toBe("X-Haccoli-Origin");
+    expect(header?.HeaderName).toBe("X-Provenix-Origin");
     const [secretId] = Object.keys(prod.findResources("AWS::SecretsManager::Secret"));
     expect(JSON.stringify(header?.HeaderValue)).toContain("{{resolve:secretsmanager:");
     expect(JSON.stringify(header?.HeaderValue)).toContain(secretId);
@@ -410,7 +413,7 @@ describe("API の認証（docs/design.md §17.4・§17.5）", () => {
     const tables = tablesOf(prod);
     const ttl = tables.map((t) => t.Properties.TimeToLiveSpecification);
     expect(ttl.filter(Boolean)).toEqual([{ AttributeName: "ttl", Enabled: true }]);
-    const data = tables.find((t) => t.Properties.TableName === "haccoli");
+    const data = tables.find((t) => t.Properties.TableName === "provenix");
     expect(data?.Properties.TimeToLiveSpecification).toEqual({
       AttributeName: "ttl",
       Enabled: true,

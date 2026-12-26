@@ -9,7 +9,7 @@ import {
   type SubmitResponse,
   sectionHeading,
   type UploadUrlResponse,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { ApiError, messageOf } from "../api.js";

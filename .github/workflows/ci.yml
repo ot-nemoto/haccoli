@@ -25,15 +25,15 @@ jobs:
       # CI 用のスタックも、デプロイの前に合成できることを確かめる
       - name: CDK synth
         env:
-          HACCOLI_ACCOUNT_ID: "123456789012"
-          HACCOLI_FROM_EMAIL: ci@example.com
-          HACCOLI_ALARM_EMAIL: ops@example.com
+          PROVENIX_ACCOUNT_ID: "123456789012"
+          PROVENIX_FROM_EMAIL: ci@example.com
+          PROVENIX_ALARM_EMAIL: ops@example.com
         run: |
           for env in dev prod; do
-            echo "::group::Haccoli（$env）"
-            npm run cdk -- synth Haccoli -c env="$env" --quiet
+            echo "::group::Provenix（$env）"
+            npm run cdk -- synth Provenix -c env="$env" --quiet
             echo "::endgroup::"
-            echo "::group::Haccoli-ci（$env）"
-            npm run cdk -- synth Haccoli-ci -c env="$env" -c ci=true --quiet
+            echo "::group::Provenix-ci（$env）"
+            npm run cdk -- synth Provenix-ci -c env="$env" -c ci=true --quiet
             echo "::endgroup::"
           done

@@ -1,4 +1,4 @@
-import type { AdminSummary, AttemptStatus } from "@haccoli/shared";
+import type { AdminSummary, AttemptStatus } from "@provenix/shared";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { messageOf } from "../api.js";

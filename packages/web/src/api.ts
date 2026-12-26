@@ -5,7 +5,7 @@ import {
   type LoginVerifyRequest,
   type MeResponse,
   REQUEST_HEADER,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 
 /** API 呼び出しのエラー。status / code で分岐する */
 export class ApiError extends Error {

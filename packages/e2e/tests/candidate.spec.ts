@@ -1,6 +1,6 @@
-import type { Context } from "@haccoli/admin-cli/context";
-import { cancelAttempt, issueAttempt, jstDate } from "@haccoli/core";
 import { type Browser, expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
+import { cancelAttempt, issueAttempt, jstDate } from "@provenix/core";
 import {
   attemptStatus,
   deleteSession,

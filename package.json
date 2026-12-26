@@ -1,5 +1,5 @@
 {
-  "name": "haccoli",
+  "name": "provenix",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -13,12 +13,12 @@
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "web:dev": "npm run dev -w @haccoli/web",
-    "web:build": "npm run build -w @haccoli/web",
-    "cdk": "npm run cdk -w @haccoli/infra --",
+    "web:dev": "npm run dev -w @provenix/web",
+    "web:build": "npm run build -w @provenix/web",
+    "cdk": "npm run cdk -w @provenix/infra --",
     "deploy": "npm run web:build && npm run cdk -- deploy",
-    "admin": "npm run start -w @haccoli/admin-cli --",
-    "e2e": "npm run e2e -w @haccoli/e2e --"
+    "admin": "npm run start -w @provenix/admin-cli --",
+    "e2e": "npm run e2e -w @provenix/e2e --"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

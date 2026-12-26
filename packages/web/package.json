@@ -1,5 +1,5 @@
 {
-  "name": "@haccoli/web",
+  "name": "@provenix/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@haccoli/shared": "*",
+    "@provenix/shared": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

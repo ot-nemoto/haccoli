@@ -17,10 +17,10 @@ export interface MeResponse {
  * ログインのセッション ID を入れる Cookie（docs/design.md §17.4）。HttpOnly のため画面からは読めない。
  * `__Host-` を付け、このドメインだけに送る
  */
-export const SESSION_COOKIE = "__Host-haccoli_session";
+export const SESSION_COOKIE = "__Host-provenix_session";
 
 /** 書き込みの要求（GET・HEAD 以外）に画面が付けるヘッダー（CSRF の対策。§17.6） */
-export const REQUEST_HEADER = "X-Haccoli-Request";
+export const REQUEST_HEADER = "X-Provenix-Request";
 
 /** POST /api/auth/start */
 export interface LoginStartRequest {

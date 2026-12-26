@@ -1,4 +1,4 @@
-import type { CandidateAttemptSummary } from "@haccoli/shared";
+import type { CandidateAttemptSummary } from "@provenix/shared";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { messageOf } from "../api.js";

@@ -6,8 +6,8 @@ import {
   UserAlreadyExistsError,
   ValidationError,
   VersionConflictError,
-} from "@haccoli/core";
-import type { ApiErrorBody } from "@haccoli/shared";
+} from "@provenix/core";
+import type { ApiErrorBody } from "@provenix/shared";
 import { Hono } from "hono";
 import { type AppEnv, authenticate, requireOrigin, requireRequestHeader } from "./auth.js";
 import type { BaseApiDeps } from "./deps.js";

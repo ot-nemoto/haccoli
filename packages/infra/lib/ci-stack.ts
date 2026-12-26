@@ -37,8 +37,8 @@ export class CiStack extends Stack {
         });
 
     const role = new iam.Role(this, "DeployRole", {
-      roleName: "haccoli-github-deploy",
-      description: `GitHub Actions deploy role for haccoli ${props.envName}`,
+      roleName: "provenix-github-deploy",
+      description: `GitHub Actions deploy role for provenix ${props.envName}`,
       // GitHub の Environment（dev / prod）単位で信頼する。ブランチ制限は GitHub 側の Environment 設定で行う
       assumedBy: new iam.WebIdentityPrincipal(provider.oidcProviderArn, {
         StringEquals: {

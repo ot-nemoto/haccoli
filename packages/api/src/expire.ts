@@ -1,6 +1,6 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { expireAttempts } from "@haccoli/core";
+import { expireAttempts } from "@provenix/core";
 import { requiredEnv } from "./env.js";
 
 /**

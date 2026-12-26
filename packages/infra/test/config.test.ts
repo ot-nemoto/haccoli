@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadAccount, loadConfig, loadEnvName } from "../lib/config.js";
-import { HaccoliStack } from "../lib/haccoli-stack.js";
+import { ProvenixStack } from "../lib/provenix-stack.js";
 import { synthTemplate } from "./synth.js";
 
 const ctx = (values: Record<string, string>) => (key: string) => values[key];
 const ENV_KEYS = [
-  "HACCOLI_SES_VERIFIED_DOMAIN",
-  "HACCOLI_FROM_EMAIL",
-  "HACCOLI_ACCOUNT_ID",
+  "PROVENIX_SES_VERIFIED_DOMAIN",
+  "PROVENIX_FROM_EMAIL",
+  "PROVENIX_ACCOUNT_ID",
 ] as const;
 let saved: Record<string, string | undefined>;
 
@@ -29,11 +29,11 @@ describe("loadConfig（sesVerifiedDomain）", () => {
     expect(loadConfig(ctx(base))).not.toHaveProperty("sesVerifiedDomain");
   });
 
-  it("コンテキスト、または環境変数 HACCOLI_SES_VERIFIED_DOMAIN で指定できる", () => {
+  it("コンテキスト、または環境変数 PROVENIX_SES_VERIFIED_DOMAIN で指定できる", () => {
     expect(
       loadConfig(ctx({ ...base, sesVerifiedDomain: "recruit.example.jp" })).sesVerifiedDomain,
     ).toBe("recruit.example.jp");
-    process.env.HACCOLI_SES_VERIFIED_DOMAIN = "recruit.example.jp";
+    process.env.PROVENIX_SES_VERIFIED_DOMAIN = "recruit.example.jp";
     expect(loadConfig(ctx(base)).sesVerifiedDomain).toBe("recruit.example.jp");
     // 空文字は未指定として環境変数に切り替える
     expect(loadConfig(ctx({ ...base, sesVerifiedDomain: "" })).sesVerifiedDomain).toBe(
@@ -61,7 +61,7 @@ describe("loadConfig（sesVerifiedDomain）", () => {
 
   it("空の環境変数は未指定として扱う", () => {
     // GitHub の Variable が未設定だと空文字で渡る
-    process.env.HACCOLI_SES_VERIFIED_DOMAIN = "";
+    process.env.PROVENIX_SES_VERIFIED_DOMAIN = "";
     expect(loadConfig(ctx(base))).not.toHaveProperty("sesVerifiedDomain");
   });
 });
@@ -70,7 +70,7 @@ describe("Cognito の送信元（SES の ID）", () => {
   function sourceArn(values: Record<string, string>) {
     const pools = synthTemplate(
       (app, webDistDir) =>
-        new HaccoliStack(app, "Haccoli", {
+        new ProvenixStack(app, "Provenix", {
           env: { account: "123456789012", region: "ap-northeast-1" },
           webDistDir,
           config: loadConfig(ctx(values)),
@@ -98,10 +98,10 @@ describe("loadEnvName", () => {
 
 describe("loadAccount", () => {
   it("デプロイ先のアカウント ID は必須（認証情報のアカウントをそのまま使わない）", () => {
-    expect(() => loadAccount(ctx({}))).toThrow("HACCOLI_ACCOUNT_ID で指定してください");
+    expect(() => loadAccount(ctx({}))).toThrow("PROVENIX_ACCOUNT_ID で指定してください");
     expect(() => loadAccount(ctx({ account: "1234" }))).toThrow("1234");
     expect(loadAccount(ctx({ account: "123456789012" }))).toBe("123456789012");
-    process.env.HACCOLI_ACCOUNT_ID = " 210987654321 ";
+    process.env.PROVENIX_ACCOUNT_ID = " 210987654321 ";
     expect(loadAccount(ctx({}))).toBe("210987654321");
   });
 });

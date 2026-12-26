@@ -8,7 +8,7 @@ import {
   ROLE_LABELS,
   type Role,
   type StaffRole,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { formatJst } from "./format.js";
 
 /** 管理画面の表示・リクエストの組み立て（docs/design.md §14.7） */

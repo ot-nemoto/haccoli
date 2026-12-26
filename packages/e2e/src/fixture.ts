@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
 import { AdminListGroupsForUserCommand } from "@aws-sdk/client-cognito-identity-provider";
-import { type Context, createContext } from "@haccoli/admin-cli/context";
+import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
+import { type Context, createContext } from "@provenix/admin-cli/context";
 import {
   addRole,
   assignGraders,
@@ -28,9 +29,8 @@ import {
   s3FileVersionStore,
   saveGrade,
   type UserProfile,
-} from "@haccoli/core";
-import { questionsOf, SESSION_COOKIE } from "@haccoli/shared";
-import { type Browser, type BrowserContext, expect, type Page } from "@playwright/test";
+} from "@provenix/core";
+import { questionsOf, SESSION_COOKIE } from "@provenix/shared";
 
 /**
  * dev 環境に対する E2E テストの準備と後片付け。
@@ -95,8 +95,8 @@ export async function prepare(ctx: Context, candidateEmail: string): Promise<Fix
 
   return {
     ctx,
-    // ローカルの画面（npm run web:dev）で試す場合は HACCOLI_E2E_BASE_URL で指定する
-    webUrl: process.env.HACCOLI_E2E_BASE_URL || ctx.outputs.WebUrl,
+    // ローカルの画面（npm run web:dev）で試す場合は PROVENIX_E2E_BASE_URL で指定する
+    webUrl: process.env.PROVENIX_E2E_BASE_URL || ctx.outputs.WebUrl,
     attemptId: attempt.attemptId,
     candidate: { user: candidate, session: await sessionFor(ctx, candidate) },
     grader: { user: grader, session: await sessionFor(ctx, grader) },
@@ -182,7 +182,7 @@ export async function prepareStaff(ctx: Context): Promise<StaffFixture> {
   }
   return {
     ctx,
-    webUrl: process.env.HACCOLI_E2E_BASE_URL || ctx.outputs.WebUrl,
+    webUrl: process.env.PROVENIX_E2E_BASE_URL || ctx.outputs.WebUrl,
     admin: { user: admin, session: await sessionFor(ctx, admin) },
     grader: { user: grader, session: await sessionFor(ctx, grader) },
   };
@@ -233,7 +233,7 @@ export interface CspViolation {
   documentURI: string;
 }
 
-const CSP_BINDING = "__haccoliCspViolation";
+const CSP_BINDING = "__provenixCspViolation";
 
 /**
  * ログインのセッションの Cookie を入れた状態で画面を開く（OTP のログインを経ない。docs/design.md §17.10）。
@@ -241,7 +241,7 @@ const CSP_BINDING = "__haccoliCspViolation";
  * CloudFront が付ける CSP（packages/infra/lib/web.ts）の違反も集め、後片付け（await using）のときに
  * 1 件でもあればテストを失敗にする（expect.soft）。画面の動きに出ない違反（画像・スタイルの読み込みが止められたなど）も
  * 見逃さないため。違反はその都度 Node 側に送る（ページを移動しても消えない）。
- * ローカルの SPA（HACCOLI_E2E_BASE_URL=http://localhost:5173）には CSP が付かないので、常に 0 件になる
+ * ローカルの SPA（PROVENIX_E2E_BASE_URL=http://localhost:5173）には CSP が付かないので、常に 0 件になる
  *
  * 同じく後片付けのときに、ログインの情報の置き場所を確かめる（docs/design.md §17.8）。
  * - Cookie はログインのセッションだけで、HttpOnly・Secure・SameSite=Strict（画面の JavaScript から読めない）

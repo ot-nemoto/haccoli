@@ -1,4 +1,4 @@
-import type { AdminUser, AdminUserPage, Role } from "@haccoli/shared";
+import type { AdminUser, AdminUserPage, Role } from "@provenix/shared";
 import { useEffect, useState } from "react";
 import { useApi } from "../auth/useApi.js";
 import { withQuery } from "../lib/admin.js";

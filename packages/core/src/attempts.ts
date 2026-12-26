@@ -15,12 +15,12 @@ import {
   isAnswered,
   type Question,
   questionsOf,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import {
   choiceAnswerSchema,
   fileAnswerRequestSchema,
   textAnswerSchema,
-} from "@haccoli/shared/schemas";
+} from "@provenix/shared/schemas";
 import { type AuditDeps, auditPut } from "./audit.js";
 import {
   isConditionFailure,

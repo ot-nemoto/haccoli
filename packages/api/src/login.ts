@@ -5,7 +5,7 @@ import {
   type RespondToAuthChallengeCommandOutput,
   RevokeTokenCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import { isRole, type Role } from "@haccoli/core";
+import { isRole, type Role } from "@provenix/core";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { ApiError } from "./errors.js";
 

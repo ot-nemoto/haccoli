@@ -1,6 +1,6 @@
-export type { Role } from "@haccoli/shared";
+export type { Role } from "@provenix/shared";
 
-import type { Role } from "@haccoli/shared";
+import type { Role } from "@provenix/shared";
 
 /**
  * 画面のあるロール。採点者と管理者を兼ねる人は、1 回のログインで両方の画面を使える（docs/design.md §17.1）

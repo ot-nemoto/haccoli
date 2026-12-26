@@ -4,8 +4,8 @@ import {
   type AuditRecord,
   auditMonth,
   listAuditLogs,
-} from "@haccoli/core";
-import { AUDIT_STATUS_LABELS } from "@haccoli/shared";
+} from "@provenix/core";
+import { AUDIT_STATUS_LABELS } from "@provenix/shared";
 import type { Command } from "commander";
 import { createContext } from "./context.js";
 

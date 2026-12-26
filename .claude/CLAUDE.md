@@ -16,13 +16,13 @@
 PR を出す前に、CI（`.github/workflows/ci.yml`）と同じ確認を通す。Node.js は 24 を使う。
 
 - `npm ci` のあと、`npm run lint`・`npm run typecheck`・`npm test`・`npm run web:build`。整形の自動修正は `npm run format`。
-- CDK synth は、次の 4 つを 1 つずつ実行する。AWS の認証は要らないが、環境変数 `HACCOLI_ACCOUNT_ID`・`HACCOLI_FROM_EMAIL`・`HACCOLI_ALARM_EMAIL` に CI と同じダミー値が要る（`claude.yml` では設定済み）。
+- CDK synth は、次の 4 つを 1 つずつ実行する。AWS の認証は要らないが、環境変数 `PROVENIX_ACCOUNT_ID`・`PROVENIX_FROM_EMAIL`・`PROVENIX_ALARM_EMAIL` に CI と同じダミー値が要る（`claude.yml` では設定済み）。
 
   ```bash
-  npm run cdk -- synth Haccoli -c env=dev --quiet
-  npm run cdk -- synth Haccoli -c env=prod --quiet
-  npm run cdk -- synth Haccoli-ci -c env=dev -c ci=true --quiet
-  npm run cdk -- synth Haccoli-ci -c env=prod -c ci=true --quiet
+  npm run cdk -- synth Provenix -c env=dev --quiet
+  npm run cdk -- synth Provenix -c env=prod --quiet
+  npm run cdk -- synth Provenix-ci -c env=dev -c ci=true --quiet
+  npm run cdk -- synth Provenix-ci -c env=prod -c ci=true --quiet
   ```
 
 - E2E（`npm run e2e`）は、デプロイ済みの dev に対して流すため、dev の AWS の認証が要る。認証がない環境（コメントから起動したときなど）では流さず、確認事項に「（人が確認）」と書いて、マージのあとの確認を依頼する。

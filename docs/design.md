@@ -1,6 +1,6 @@
 # 採用課題試験管理システム 設計書（MVP）
 
-- ステータス: Draft v1.5
+- ステータス: Draft v1.6
 - 対象: MVP（最小構成）
 - 前提スタック: TypeScript / Node.js（devcontainer: `typescript-node:24`）、AWS
 
@@ -23,6 +23,7 @@
 | v1.3 | 評価の段階の初期値（省略時の設定）を 5 段階から 3 段階にする（§15.2）                                                                                                                                                                                                 |
 | v1.4 | ログインを操作中は自動で延長し（リフレッシュトークンでアクセストークンを更新）、ログインから 8 時間で再ログインにする（§4.2）                                                                                                                                         |
 | v1.5 | ログインを BFF＋Cookie にする設計（§17。Step 12）。トークンはサーバー側だけが持ち、画面には HttpOnly の Cookie を渡す。新しいタブでもログインしたまま開ける。採点者と管理者を兼ねる人は 1 回のログインで両方を使う。要件を「ログインから 8 時間で再ログイン」に改める |
+| v1.6 | システムの名前を Provenix にする。スタック名（`Provenix` / `Provenix-ci`）・リソース名・環境変数（`PROVENIX_*`）・Cookie とヘッダーの名前をそろえる                                                                                                                   |
 
 ---
 
@@ -247,7 +248,7 @@ exams/backend-2026/
 
 ## 6. データモデル（DynamoDB シングルテーブル）
 
-テーブル名: `haccoli`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
+テーブル名: `provenix`（PK: `PK`, SK: `SK`）、GSI1（`GSI1PK`, `GSI1SK`）、GSI2（`GSI2PK`, `GSI2SK`）
 
 ### 6.1 エンティティ
 
@@ -276,7 +277,7 @@ erDiagram
 | AuditLog（Phase 2）  | `AUDIT#<yyyymm>`          | `<timestamp>#<uuid>`                        | actor, action, target, detail, status（**別テーブル**。§14.4）                                                                                                                                                |                                                                                     |
 
 - 受験 1 件に回答・割り当て・採点を同一 PK でぶら下げ、1 クエリで全体を取得
-- 監査ログ（AuditLog）だけは別のテーブル（`haccoli-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
+- 監査ログ（AuditLog）だけは別のテーブル（`provenix-audit`）に保存する。業務データと一緒に読むことがなく、保持・権限が違うため（§14.4、D13）
 - 課題定義は 1 版 1 アイテム（400KB 制約内に収まる想定。超える場合は本文を S3 に逃がす）
 - 採点者向けレスポンスは **candidateName のみ**を返し、email は返さない（API のレスポンス型で email を持たない専用 DTO を定義して漏洩を防ぐ）
 - Grade は「問題ごとの段階評価（`level`）＋コメント」と総評。集計はしない（§15.3）
@@ -395,7 +396,7 @@ stateDiagram-v2
 | `user:migrate-roles`                                                                   | `role` から `roles` への一括移行（Phase 2。§14.2）                                             |
 | `audit:list [--month YYYY-MM] [--action]`                                              | 監査ログの一覧（Phase 2。§14.4）                                                               |
 
-- （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `haccoli-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
+- （**Phase 2**）CLI の変更操作はすべて実行者（IAM プリンシパル）・内容を DynamoDB の監査ログ（別テーブル `provenix-audit`）に残す（§14.4。Step 7 で実装）。確認には `audit:list` を使う（[runbook.md](runbook.md) 2.9）
 - 本番操作時は確認プロンプトを出す
 
 ---
@@ -422,20 +423,20 @@ stateDiagram-v2
 
 ## 10. 非機能・セキュリティ
 
-| 観点           | 方針                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 通信           | HTTPS のみ。CloudFront で HSTS・CSP 等のセキュリティヘッダ付与                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| API の公開経路 | SPA からは CloudFront の `/api/*` 経由（同一オリジン）。API Gateway の既定エンドポイント（execute-api）にも届くが、CloudFront が付ける秘密のヘッダーが無い要求は、API の Lambda が 403 にする（Step 12。§17.4）。そのため CloudFront の WAF・セキュリティヘッダーを迂回できない                                                                                                                                                                                                                                                            |
-| 認可           | ロール認可 + リソース所有者チェックをサーバー側で必須化（IDOR 対策）                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 情報分離       | 候補者向けから評価の設定・他者情報を除外。採点者向けから候補者 email を除外（専用 DTO）                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| 入力           | 型ごとのサイズ上限、Markdown 表示時の XSS 対策（サニタイズ、`innerHTML` 不使用）                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 提出ファイル   | zip のみ・20MB 上限・マジックナンバー検証、ダウンロードは attachment 指定。採点者には「信頼できないファイルとして扱う」運用を周知。将来 GuardDuty Malware Protection for S3 を検討                                                                                                                                                                                                                                                                                                                                                         |
-| データ保護     | DynamoDB 暗号化（既定）・PITR 有効、S3 暗号化・パブリックブロック・OAC                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ログ           | 構造化ログ（操作者 sub・操作・対象 ID）。個人情報・回答本文はログに出さない                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 監視           | **最小構成・prod のみ**：① API 5xx / Lambda エラー（候補者が受験・提出できない障害の検知。Lambda は候補者・採点者の API と管理者 API の 2 つ）② SES バウンス率・苦情率（送信停止による全員ログイン不可の予防）。CloudWatch アラーム → SNS → メール通知（発生時と復旧時）。① は API 5xx と Lambda Errors のそれぞれ 5 分間に 1 件以上、② はバウンス率 4%・苦情率 0.08% 以上（AWS の審査の目安 5%・0.1% の手前）。通知先はデプロイ時に `-c alarmEmail` または `HACCOLI_ALARM_EMAIL` で指定する。dev はアラームなし（CloudWatch Logs で確認） |
-| 環境           | `dev` / `prod` の 2 環境。AWS アカウントで分け、スタック名（`Haccoli` / `Haccoli-ci`）・リソース名は環境名を付けずどちらも同じにする。取り違えを防ぐため、デプロイは環境名（`-c env`）とアカウント ID（`HACCOLI_ACCOUNT_ID`）を必須とし、認証情報のアカウントと違えば CDK が拒む。CLI は `-e` とスタックの出力 `EnvName` が違えば止まる                                                                                                                                                                                                    |
-| デプロイ       | GitHub Actions（OIDC で AWS ロールを引き受け、アクセスキーは保持しない）。`develop` → dev、`master` → prod。当面は CloudFront 既定ドメインで公開                                                                                                                                                                                                                                                                                                                                                                                           |     |
-| 個人情報       | 不採用者データの保持期間を決め、`user:purge` で削除                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 観点           | 方針                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 通信           | HTTPS のみ。CloudFront で HSTS・CSP 等のセキュリティヘッダ付与                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| API の公開経路 | SPA からは CloudFront の `/api/*` 経由（同一オリジン）。API Gateway の既定エンドポイント（execute-api）にも届くが、CloudFront が付ける秘密のヘッダーが無い要求は、API の Lambda が 403 にする（Step 12。§17.4）。そのため CloudFront の WAF・セキュリティヘッダーを迂回できない                                                                                                                                                                                                                                                             |
+| 認可           | ロール認可 + リソース所有者チェックをサーバー側で必須化（IDOR 対策）                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 情報分離       | 候補者向けから評価の設定・他者情報を除外。採点者向けから候補者 email を除外（専用 DTO）                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 入力           | 型ごとのサイズ上限、Markdown 表示時の XSS 対策（サニタイズ、`innerHTML` 不使用）                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 提出ファイル   | zip のみ・20MB 上限・マジックナンバー検証、ダウンロードは attachment 指定。採点者には「信頼できないファイルとして扱う」運用を周知。将来 GuardDuty Malware Protection for S3 を検討                                                                                                                                                                                                                                                                                                                                                          |
+| データ保護     | DynamoDB 暗号化（既定）・PITR 有効、S3 暗号化・パブリックブロック・OAC                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ログ           | 構造化ログ（操作者 sub・操作・対象 ID）。個人情報・回答本文はログに出さない                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 監視           | **最小構成・prod のみ**：① API 5xx / Lambda エラー（候補者が受験・提出できない障害の検知。Lambda は候補者・採点者の API と管理者 API の 2 つ）② SES バウンス率・苦情率（送信停止による全員ログイン不可の予防）。CloudWatch アラーム → SNS → メール通知（発生時と復旧時）。① は API 5xx と Lambda Errors のそれぞれ 5 分間に 1 件以上、② はバウンス率 4%・苦情率 0.08% 以上（AWS の審査の目安 5%・0.1% の手前）。通知先はデプロイ時に `-c alarmEmail` または `PROVENIX_ALARM_EMAIL` で指定する。dev はアラームなし（CloudWatch Logs で確認） |
+| 環境           | `dev` / `prod` の 2 環境。AWS アカウントで分け、スタック名（`Provenix` / `Provenix-ci`）・リソース名は環境名を付けずどちらも同じにする。取り違えを防ぐため、デプロイは環境名（`-c env`）とアカウント ID（`PROVENIX_ACCOUNT_ID`）を必須とし、認証情報のアカウントと違えば CDK が拒む。CLI は `-e` とスタックの出力 `EnvName` が違えば止まる                                                                                                                                                                                                  |
+| デプロイ       | GitHub Actions（OIDC で AWS ロールを引き受け、アクセスキーは保持しない）。`develop` → dev、`master` → prod。当面は CloudFront 既定ドメインで公開                                                                                                                                                                                                                                                                                                                                                                                            |     |
+| 個人情報       | 不採用者データの保持期間を決め、`user:purge` で削除                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ### 10.1 概算コスト（月間候補者数十〜数百名想定）
 
@@ -496,9 +497,9 @@ stateDiagram-v2
 npm workspaces によるモノレポ。
 
 ```
-haccoli/
+provenix/
 ├─ packages/
-│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Haccoli`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Haccoli-ci` スタック）
+│  ├─ infra/        # AWS CDK（アプリは 1 環境 1 スタック `Provenix`。Construct: Auth / Data / Storage / Api〈期限処理を含む〉/ Web / Monitoring〈prod のみ〉。CI 用に `Provenix-ci` スタック）
 │  ├─ core/         # ドメインロジック（状態遷移・期限計算・課題定義スキーマ）、DynamoDB リポジトリ
 │  ├─ api/          # Lambda ハンドラ（Hono）、期限処理 Lambda
 │  ├─ web/          # React + Vite SPA
@@ -605,7 +606,7 @@ Step 7 で実装した（管理画面〈Step 8〉より先。§8 で後続フェ
 
 | 項目     | 内容                                                                                                                                                                                                                 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| テーブル | 業務データと別のテーブル `haccoli-audit`（PITR を有効、prod は削除保護・RETAIN）                                                                                                                                     |
+| テーブル | 業務データと別のテーブル `provenix-audit`（PITR を有効、prod は削除保護・RETAIN）                                                                                                                                    |
 | キー     | PK `AUDIT#<yyyymm>`（JST の年月）、SK `<timestamp>#<uuid>`                                                                                                                                                           |
 | 実行者   | 管理者は `sub`・氏名、スーパー管理者は IAM のプリンシパル（`sts:GetCallerIdentity` の ARN）                                                                                                                          |
 | 操作     | `user.add`・`user.roles`・`user.disable`・`user.purge`・`user.migrate-roles`・`exam.publish`・`attempt.issue`・`attempt.extend`・`attempt.cancel`・`attempt.assign`・`result.export`（Step 9 で `exam.save` を追加） |
@@ -953,7 +954,7 @@ sequenceDiagram
 
 ### 17.3 セッション
 
-- 業務データのテーブル（`haccoli`）に置く
+- 業務データのテーブル（`provenix`）に置く
 
   | 項目        | 値                                                                                    |
   | ----------- | ------------------------------------------------------------------------------------- |
@@ -974,11 +975,11 @@ sequenceDiagram
 
 ### 17.4 Cookie
 
-- `__Host-haccoli_session=<セッション ID>; Path=/; Secure; HttpOnly; SameSite=Strict`
+- `__Host-provenix_session=<セッション ID>; Path=/; Secure; HttpOnly; SameSite=Strict`
   - `Max-Age`・`Expires` を付けない（ブラウザを閉じたら消える）
   - `__Host-` を付け、`Domain` を付けない（今のドメインだけに送る。CloudFront の既定ドメイン `*.cloudfront.net` は Public Suffix List に載っており、ほかの配信には送られない）
 - API は CloudFront の `/api/*` から同じオリジンで呼んでいるため、Cookie はそのまま付く（CORS は今どおり不要）。CloudFront の `/api/*` は、今どおりすべてのビューアーのヘッダー（Cookie を含む）を転送し、キャッシュしない
-- **CloudFront を通った要求だけを受け付ける。** CloudFront の `/api/*` のオリジンに秘密のヘッダー（`X-Haccoli-Origin`。値は CDK が Secrets Manager で 1 度だけ作る乱数で、デプロイのたびには変わらない）を付け、2 つの API の Lambda は、最初のミドルウェアでこのヘッダーを確かめる（無い・違えば 403）。ログインの API も含む
+- **CloudFront を通った要求だけを受け付ける。** CloudFront の `/api/*` のオリジンに秘密のヘッダー（`X-Provenix-Origin`。値は CDK が Secrets Manager で 1 度だけ作る乱数で、デプロイのたびには変わらない）を付け、2 つの API の Lambda は、最初のミドルウェアでこのヘッダーを確かめる（無い・違えば 403）。ログインの API も含む
   - CloudFront のオリジンは execute-api のドメインのため、既定エンドポイントは無効にできない（`disableExecuteApiEndpoint` は使えない）。秘密のヘッダーで塞ぐ
   - これで §10 の既知の制約（execute-api に直接到達でき、CloudFront の WAF・セキュリティヘッダーが効かない）も解消する
   - 値は Lambda の環境変数と CloudFront のオリジンの設定に入る（CloudFormation のテンプレートにも値が載るが、読めるのは AWS の権限を持つ人だけで、その人は API を直接呼べる。リポジトリ・GitHub には置かない）。値を替えるときは、シークレットを作り直し、両方を同じデプロイで替える
@@ -997,7 +998,7 @@ sequenceDiagram
 ### 17.6 CSRF の対策
 
 - Cookie は `SameSite=Strict` のため、ほかのサイトから送られた要求には付かない
-- 加えて、`GET`・`HEAD` 以外の要求には、**ログインの API（`/api/auth/*`）を含めてすべて**、独自のヘッダー `X-Haccoli-Request: 1` を求める（無ければ 403）。ログインの API にも求めるのは、ほかのサイトから攻撃者のパスコードで被害者のブラウザにログインさせる攻撃（ログイン CSRF）を防ぐため（`SameSite` は Cookie を送るのを止めるが、応答の `Set-Cookie` の保存は止めない）。独自のヘッダーは、ほかのオリジンからは CORS の事前確認なしには付けられず、API は CORS を許していないため送れない
+- 加えて、`GET`・`HEAD` 以外の要求には、**ログインの API（`/api/auth/*`）を含めてすべて**、独自のヘッダー `X-Provenix-Request: 1` を求める（無ければ 403）。ログインの API にも求めるのは、ほかのサイトから攻撃者のパスコードで被害者のブラウザにログインさせる攻撃（ログイン CSRF）を防ぐため（`SameSite` は Cookie を送るのを止めるが、応答の `Set-Cookie` の保存は止めない）。独自のヘッダーは、ほかのオリジンからは CORS の事前確認なしには付けられず、API は CORS を許していないため送れない
 - `GET` で状態を変える API は作らない（今も無い。ダウンロード用の署名付き URL の発行は読み取り）
 
 ### 17.7 ログアウト
@@ -1013,7 +1014,7 @@ sequenceDiagram
 - 画面のガード（`RequireRole`）は、`/me` の `roles` に画面のロールがあれば通す。無ければその画面のログイン画面へ送る。採点者だけの人が管理画面を開いたときなどは、ログイン画面に「このアカウントでは使えません」と出し、別のアカウントでログインできるようにする
 - ログイン画面は今どおり 3 つ（`/login`・`/grader/login`・`/admin/login`）。ログインした画面のロールを持たなければ拒否する（§17.2）。すでにその画面のロールでログインしていれば、元の画面へ戻す
 - API が 401 を返したら（8 時間を過ぎた・ログアウトした・セッションが消えた）、今どおり入力途中の回答をタブに一時保存し（§7.2）、「ログインの有効期限が切れました」を出してログイン画面へ移る
-- 書き込みの要求には `X-Haccoli-Request: 1` を付ける（§17.6）
+- 書き込みの要求には `X-Provenix-Request: 1` を付ける（§17.6）
 - 実行時の設定（`/config.json`）から、Cognito のユーザープール・クライアントを外す（画面が使わなくなるため）
 - sessionStorage には、入力途中の回答の一時保存（§7.2）だけを置く。ログインの情報は置かない。localStorage は今どおり使わない
 
@@ -1023,7 +1024,7 @@ sequenceDiagram
 - API Gateway：ルートからオーソライザーを外す。`/api/admin/{proxy+}` と `/api/{proxy+}` の 2 つのルートは今どおり
 - CloudFront：`/api/*` のオリジンに秘密のヘッダー（§17.4）を付ける。値は Secrets Manager のシークレット（CDK が作る。月 0.4 USD 程度）から入れる
 - Cognito のアプリクライアント：`ALLOW_USER_AUTH` と `ALLOW_REFRESH_TOKEN_AUTH`（失効に使う）は今どおり。トークンの期限（アクセス・ID 60 分、リフレッシュ 8 時間）は変えない（サーバー側でログインの確認にだけ使い、すぐに失効させる）
-- DynamoDB：`haccoli` テーブルの TTL を有効にする（属性 `ttl`）。候補者・採点者の API の Lambda に、セッションの `PutItem`・`DeleteItem` を許す（今の業務データのアイテムへの権限の範囲で足りるかを、実装で確かめる）。管理者 API の Lambda は、セッションの `GetItem` だけを使う
+- DynamoDB：`provenix` テーブルの TTL を有効にする（属性 `ttl`）。候補者・採点者の API の Lambda に、セッションの `PutItem`・`DeleteItem` を許す（今の業務データのアイテムへの権限の範囲で足りるかを、実装で確かめる）。管理者 API の Lambda は、セッションの `GetItem` だけを使う
 
 ### 17.10 テスト
 

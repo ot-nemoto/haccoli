@@ -4,7 +4,7 @@ import { ROLES } from "./roles.js";
 
 /**
  * zod スキーマ（サーバー側の検証用）。画面のバンドルに zod を含めないよう、
- * パッケージの入口（index）からは再エクスポートせず @haccoli/shared/schemas で読み込む。
+ * パッケージの入口（index）からは再エクスポートせず @provenix/shared/schemas で読み込む。
  *
  * 課題定義（docs/design.md §5）。exams/<examId>/exam.json の本文ファイル参照を
  * 読み込んで展開した後の形。1 版 = DynamoDB の 1 アイテムとして保存する。

@@ -5,7 +5,7 @@ import {
   listAssignmentsForGrader,
   listAttemptsForGrader,
   saveGrade,
-} from "@haccoli/core";
+} from "@provenix/core";
 import {
   type AttemptStatus,
   type DownloadUrlResponse,
@@ -14,8 +14,8 @@ import {
   type GraderAttemptDetail,
   type GraderAttemptListResponse,
   type SaveGradeResponse,
-} from "@haccoli/shared";
-import { finalizeGradeRequestSchema, saveGradeRequestSchema } from "@haccoli/shared/schemas";
+} from "@provenix/shared";
+import { finalizeGradeRequestSchema, saveGradeRequestSchema } from "@provenix/shared/schemas";
 import { Hono } from "hono";
 import type { AppEnv } from "./auth.js";
 import type { ApiDeps } from "./deps.js";

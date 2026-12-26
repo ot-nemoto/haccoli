@@ -1,5 +1,5 @@
-import type { ExamDraftDefinition } from "@haccoli/shared";
-import { examDefinitionSchema } from "@haccoli/shared/schemas";
+import type { ExamDraftDefinition } from "@provenix/shared";
+import { examDefinitionSchema } from "@provenix/shared/schemas";
 import { describe, expect, it } from "vitest";
 import {
   addQuestion,

@@ -7,8 +7,8 @@ import {
   TransactWriteCommand,
   type TransactWriteCommandInput,
 } from "@aws-sdk/lib-dynamodb";
-import { type ExamDefinition, normalizeDefinition } from "@haccoli/shared";
-import { examDefinitionSchema } from "@haccoli/shared/schemas";
+import { type ExamDefinition, normalizeDefinition } from "@provenix/shared";
+import { examDefinitionSchema } from "@provenix/shared/schemas";
 import { type AuditDeps, auditPut } from "./audit.js";
 import { ValidationError } from "./errors.js";
 import type { FileStore } from "./files.js";

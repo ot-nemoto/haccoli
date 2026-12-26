@@ -4,7 +4,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { DeleteObjectsCommand, ListObjectVersionsCommand, type S3Client } from "@aws-sdk/client-s3";
 import { BatchWriteCommand, DeleteCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
-import type { AttemptStatus } from "@haccoli/shared";
+import type { AttemptStatus } from "@provenix/shared";
 import {
   type AttemptRecord,
   effectiveStatus,

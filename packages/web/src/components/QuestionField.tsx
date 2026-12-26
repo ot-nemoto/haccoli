@@ -1,4 +1,4 @@
-import type { AnswerContent, CandidateQuestion, FileAnswer } from "@haccoli/shared";
+import type { AnswerContent, CandidateQuestion, FileAnswer } from "@provenix/shared";
 import { useState } from "react";
 import { formatJst, formatJstTime } from "../lib/format.js";
 import { formatBytes } from "../lib/upload.js";

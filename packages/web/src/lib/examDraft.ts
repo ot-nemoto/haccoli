@@ -10,7 +10,7 @@ import {
   MAX_QUESTIONS,
   MAX_SECTIONS,
   questionsOf,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 
 /** 課題の編集画面の計算（docs/design.md §14.5・§14.7） */
 

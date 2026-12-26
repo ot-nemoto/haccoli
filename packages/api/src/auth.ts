@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { getUserBySub, type UserProfile } from "@haccoli/core";
-import { REQUEST_HEADER, type Role, SESSION_COOKIE } from "@haccoli/shared";
+import { getUserBySub, type UserProfile } from "@provenix/core";
+import { REQUEST_HEADER, type Role, SESSION_COOKIE } from "@provenix/shared";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import type { BaseApiDeps } from "./deps.js";
@@ -19,7 +19,7 @@ export interface AppEnv {
 }
 
 /** CloudFront がオリジンへの要求に付ける秘密のヘッダー（§17.4） */
-export const ORIGIN_HEADER = "X-Haccoli-Origin";
+export const ORIGIN_HEADER = "X-Provenix-Origin";
 
 /** ログインの API。Cookie のセッションを求めない（§17.2） */
 export const AUTH_PATH_PREFIX = "/api/auth/";

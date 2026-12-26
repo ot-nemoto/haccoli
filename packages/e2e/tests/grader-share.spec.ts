@@ -1,6 +1,6 @@
-import type { Context } from "@haccoli/admin-cli/context";
-import { finalizeGrade, saveGrade, startAttempt, submitAttempt } from "@haccoli/core";
 import { expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
+import { finalizeGrade, saveGrade, startAttempt, submitAttempt } from "@provenix/core";
 import {
   type Actor,
   assignGrader,

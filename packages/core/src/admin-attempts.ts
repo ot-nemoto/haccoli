@@ -5,7 +5,7 @@ import {
   type AttemptStatus,
   type ExamDefinition,
   GRADABLE_STATUSES,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import {
   type AttemptBundle,
   type AttemptRecord,

@@ -13,18 +13,18 @@ import { Monitoring } from "./monitoring.js";
 import { Storage, submissionsBucketName } from "./storage.js";
 import { Web } from "./web.js";
 
-export interface HaccoliStackProps extends StackProps {
+export interface ProvenixStackProps extends StackProps {
   config: EnvConfig;
   webDistDir: string;
 }
 
 /**
  * MVP は 1 環境 1 スタック（スタック間参照の煩雑さを避ける）。環境は AWS アカウントで分け、
- * スタック名（Haccoli）とリソース名はどのアカウントでも同じにする。
+ * スタック名（Provenix）とリソース名はどのアカウントでも同じにする。
  * 出力名は admin-cli が参照するため変更しないこと。
  */
-export class HaccoliStack extends Stack {
-  constructor(scope: Construct, id: string, props: HaccoliStackProps) {
+export class ProvenixStack extends Stack {
+  constructor(scope: Construct, id: string, props: ProvenixStackProps) {
     super(scope, id, props);
 
     const auth = new Auth(this, "Auth", props.config);
@@ -32,7 +32,7 @@ export class HaccoliStack extends Stack {
     // CloudFront を通った要求だけを API が受け付けるための秘密のヘッダーの値（docs/design.md §17.4）。
     // 1 度だけ作り、デプロイのたびには変わらない
     const originSecret = new secretsmanager.Secret(this, "OriginSecret", {
-      description: "haccoli: CloudFront から API へ付ける秘密のヘッダーの値",
+      description: "provenix: CloudFront から API へ付ける秘密のヘッダーの値",
       generateSecretString: { passwordLength: 48, excludePunctuation: true },
       removalPolicy: props.config.removalPolicy,
     });

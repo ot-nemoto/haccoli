@@ -5,8 +5,8 @@ import {
   type ExamDraftDefinition,
   normalizeDefinition,
   questionsOf,
-} from "@haccoli/shared";
-import { examDefinitionSchema, examDraftSchema } from "@haccoli/shared/schemas";
+} from "@provenix/shared";
+import { examDefinitionSchema, examDraftSchema } from "@provenix/shared/schemas";
 import * as z from "zod";
 import { type AuditDeps, auditPut } from "./audit.js";
 import { transactionFailureCodes } from "./ddb-errors.js";

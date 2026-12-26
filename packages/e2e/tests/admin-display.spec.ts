@@ -1,12 +1,12 @@
-import type { Context } from "@haccoli/admin-cli/context";
+import { expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
 import {
   deleteE2eAudit,
   type E2eAuditRef,
   newE2eAuditRef,
   putE2eStartedAudit,
-} from "@haccoli/admin-cli/testing";
-import { startAttempt, submitAttempt } from "@haccoli/core";
-import { expect, test } from "@playwright/test";
+} from "@provenix/admin-cli/testing";
+import { startAttempt, submitAttempt } from "@provenix/core";
 import {
   type Fixture,
   openPage,

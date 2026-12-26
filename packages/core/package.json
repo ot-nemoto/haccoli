@@ -1,5 +1,5 @@
 {
-  "name": "@haccoli/core",
+  "name": "@provenix/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "@aws-sdk/lib-dynamodb": "^3.1172.0",
     "@aws-sdk/s3-presigned-post": "^3.1175.0",
     "@aws-sdk/s3-request-presigner": "^3.1175.0",
-    "@haccoli/shared": "*",
+    "@provenix/shared": "*",
     "zod": "^4.6.7"
   },
   "devDependencies": {

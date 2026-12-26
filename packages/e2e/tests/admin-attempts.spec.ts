@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
-import type { Context } from "@haccoli/admin-cli/context";
-import { auditMonth, jstDate, listAuditLogPage, type UserProfile } from "@haccoli/core";
 import { expect, test } from "@playwright/test";
+import type { Context } from "@provenix/admin-cli/context";
+import { auditMonth, jstDate, listAuditLogPage, type UserProfile } from "@provenix/core";
 import {
   EXAM_ID,
   openPage,

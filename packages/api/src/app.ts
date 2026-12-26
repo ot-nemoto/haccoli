@@ -1,4 +1,4 @@
-import type { MeResponse } from "@haccoli/shared";
+import type { MeResponse } from "@provenix/shared";
 import { requireRole } from "./auth.js";
 import { authRoutes } from "./auth-routes.js";
 import { createBaseApp } from "./base.js";

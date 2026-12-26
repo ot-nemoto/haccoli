@@ -25,7 +25,7 @@ import {
   setStaffRoles,
   summarizeAttempts,
   type UserProfile,
-} from "@haccoli/core";
+} from "@provenix/core";
 import {
   type AdminAssignResponse,
   type AdminAttempt,
@@ -43,7 +43,7 @@ import {
   ATTEMPT_STATUSES,
   type AttemptStatus,
   type DownloadUrlResponse,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import {
   adminAssignRequestSchema,
   adminCreateUserRequestSchema,
@@ -52,7 +52,7 @@ import {
   adminPublishDraftRequestSchema,
   adminSaveDraftRequestSchema,
   adminSetRolesRequestSchema,
-} from "@haccoli/shared/schemas";
+} from "@provenix/shared/schemas";
 import { type Context, Hono } from "hono";
 import type { AppEnv } from "./auth.js";
 import type { AdminApiDeps } from "./deps.js";

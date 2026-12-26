@@ -13,7 +13,7 @@ import type {
   AuditRecord,
   AuditStatus,
   AuditTarget,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 import { jstDate } from "./deadline.js";
 import { ValidationError } from "./errors.js";
 import { type Page, readPage } from "./paging.js";
@@ -38,7 +38,7 @@ export {
   type AuditStatus,
   type AuditTarget,
   isAuditAction,
-} from "@haccoli/shared";
+} from "@provenix/shared";
 
 export interface AuditDeps {
   ddb: DynamoDBDocumentClient;

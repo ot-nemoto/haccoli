@@ -10,7 +10,7 @@ import {
   registerUser,
   removeRole,
   s3FileVersionStore,
-} from "@haccoli/core";
+} from "@provenix/core";
 import { Command } from "commander";
 import { addAuditCommands } from "./audit.js";
 import { confirmAlways, confirmIfProd } from "./confirm.js";
@@ -19,7 +19,7 @@ import { addExamCommands } from "./exams.js";
 import { addGradingCommands } from "./grading.js";
 
 const program = new Command()
-  .name("haccoli-admin")
+  .name("provenix-admin")
   .description("採用課題システム 管理 CLI")
   .requiredOption("-e, --env <env>", "対象環境 (dev | prod)")
   .option("-y, --yes", "確認を省略する（prod の変更操作と user:purge）", false);

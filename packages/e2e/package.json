@@ -1,5 +1,5 @@
 {
-  "name": "@haccoli/e2e",
+  "name": "@provenix/e2e",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,9 +9,9 @@
   },
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1172.0",
-    "@haccoli/admin-cli": "*",
-    "@haccoli/core": "*",
-    "@haccoli/shared": "*"
+    "@provenix/admin-cli": "*",
+    "@provenix/core": "*",
+    "@provenix/shared": "*"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1"
