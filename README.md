@@ -61,6 +61,7 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 
 - `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも master からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
 - `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Haccoli`・`Haccoli-ci` を dev・prod の両方の設定で）
+- `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。進め方は [.claude/WORKFLOW.md](.claude/WORKFLOW.md)
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
 
