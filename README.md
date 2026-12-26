@@ -61,7 +61,7 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 
 - `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも master からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
 - `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Haccoli`・`Haccoli-ci` を dev・prod の両方の設定で）
-- `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。進め方は [.claude/WORKFLOW.md](.claude/WORKFLOW.md)
+- `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。使い方は「[コメントから Claude に頼む](#コメントから-claude-に頼む)」
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
 
@@ -154,6 +154,32 @@ prod の初回デプロイ後、通知先に SNS の確認メールが届く。�
 # /api はデプロイ済み環境へプロキシする（WebUrl を指定）。ログインは API 経由で、Cookie は localhost に付く
 HACCOLI_WEB_URL=https://xxxx.cloudfront.net npm run web:dev   # http://localhost:5173
 ```
+
+## コメントから Claude に頼む
+
+Issue・PR のコメントに `@claude` と書くと、GitHub Actions（`.github/workflows/claude.yml`）の中で Claude Code が動く。進め方は [.claude/WORKFLOW.md](.claude/WORKFLOW.md) のとおり。
+
+### 頼み方
+
+1. Issue に作業の目的と内容を書き、コメントで `@claude この Issue を進めて` と頼む。Claude は調査結果と方針をコメントし、コードは変えずに止まる。
+2. 方針でよければ `@claude 承認。進めて` とコメントする。Claude が実装し、PR の作成・レビューと対応・CI の確認まで進めて、結果をコメントでまとめる。直してほしいところがあれば、承認の代わりに `@claude` を付けて書く。
+3. マージは人が行う。結果のまとめが付くまでは、レビューが続いているのでマージしない。
+
+PR ができたあとの直しは、Issue ではなく、その PR に `@claude` を付けてコメントで頼む。依頼はリポジトリ全体で 1 つずつ順に動き、前の依頼の途中で同じ PR に次を頼むとエラーで止まる。前の依頼が終わってから、頼みたいことを 1 回のコメントにまとめて書く。
+
+### 動かせる人
+
+- 動かせるのは、リポジトリの持ち主だけ。ほかのアカウントのコメントでは動かない（実行が Skipped になる）。
+- `@claude` の前後には半角の空白を入れる（後ろは `.` `,` などでもよい）。空白がないと `Check the mention` のステップがエラーになる。
+
+### 動かないとき
+
+`https://github.com/<owner>/<repo>/actions/workflows/claude.yml` を開き、コメントを書いた時刻の実行を見る。Claude 自身のコメントでも灰色（Skipped）の実行が増えるので、赤・黄・緑の実行を先に見る。
+
+トークン（Secret の `CLAUDE_CODE_OAUTH_TOKEN`）の期限が切れたときは、作り直す。
+
+1. Claude Code の入ったターミナルで `claude setup-token` を実行し、表示された文字列をコピーする。
+2. `https://github.com/<owner>/<repo>/settings/secrets/actions` を開き、`CLAUDE_CODE_OAUTH_TOKEN` の鉛筆のボタンを押して、新しい文字列を貼って保存する。⚠️ トークンはチャット・Issue・PR に貼らない。
 
 ## 管理 CLI
 
