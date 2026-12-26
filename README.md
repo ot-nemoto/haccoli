@@ -57,9 +57,9 @@ HACCOLI_E2E_BASE_URL=http://localhost:5173 npm run e2e
 | ブランチ  | デプロイ先 | 備考                                                |
 | --------- | ---------- | --------------------------------------------------- |
 | `develop` | dev        | push で自動デプロイ                                 |
-| `main`    | prod       | push で自動デプロイ（Environment の承認設定を推奨） |
+| `master`  | prod       | push で自動デプロイ（Environment の承認設定を推奨） |
 
-- `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも main からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
+- `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも master からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
 - `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Haccoli`・`Haccoli-ci` を dev・prod の両方の設定で）
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
@@ -110,7 +110,7 @@ AWS アカウントに GitHub の OIDC プロバイダが既にある場合（�
 | Variable（prod のみ） | `HACCOLI_ALARM_EMAIL`         | アラームの通知先（prod は必須。未設定だとデプロイが失敗する）                                                                                       |
 | Variable（任意）      | `HACCOLI_SES_VERIFIED_DOMAIN` | 送信元をドメイン単位で SES に認証した場合のドメイン。`HACCOLI_FROM_EMAIL` は @ 以降がこのドメインと完全に一致するアドレスにする（サブドメイン不可） |
 | Variable（任意）      | `HACCOLI_REGION`              | 既定 `ap-northeast-1`                                                                                                                               |
-| Deployment branches   | —                             | dev: `develop`、prod: `main` のみに制限                                                                                                             |
+| Deployment branches   | —                             | dev: `develop`、prod: `master` のみに制限                                                                                                           |
 | Required reviewers    | —                             | prod は設定を推奨                                                                                                                                   |
 
 #### 4. デプロイ

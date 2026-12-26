@@ -3,9 +3,9 @@ import { pathToFileURL } from "node:url";
 
 /**
  * Deploy ワークフロー（.github/workflows/deploy.yml）のデプロイ先の判定。
- * - push：develop → dev、main → prod
+ * - push：develop → dev、master → prod
  * - 手動実行（workflow_dispatch）：選んだ環境
- * - prod へは main ブランチからだけ（手動実行でも）
+ * - prod へは master ブランチからだけ（手動実行でも）
  *
  * ワークフローは、依存を入れずに `node packages/infra/lib/deploy-env.ts` で実行する
  * （Node の型の除去で動くよう、型の注釈以外の TypeScript の構文は使わない）
@@ -17,7 +17,7 @@ export interface DeployEvent {
   event: string;
   /**
    * github.ref（refs/heads/<ブランチ> など）。ref_name ではなく ref を使う
-   * （ref_name では、main という名前のタグとブランチを区別できない）
+   * （ref_name では、master という名前のタグとブランチを区別できない）
    */
   ref: string;
   /** 手動実行で選んだ環境（inputs.environment） */
@@ -31,7 +31,7 @@ export function resolveDeployEnv(e: DeployEvent): DeployEnv {
   let env: string;
   if (e.event === "workflow_dispatch") {
     env = e.inputEnv ?? "";
-  } else if (e.event === "push" && branch === "main") {
+  } else if (e.event === "push" && branch === "master") {
     env = "prod";
   } else if (e.event === "push" && branch === "develop") {
     env = "dev";
@@ -41,8 +41,8 @@ export function resolveDeployEnv(e: DeployEvent): DeployEnv {
   if (env !== "dev" && env !== "prod") {
     throw new Error(`デプロイ先は dev か prod です: ${env || "（未指定）"}`);
   }
-  if (env === "prod" && branch !== "main") {
-    throw new Error("prod へは main ブランチからのみデプロイできます");
+  if (env === "prod" && branch !== "master") {
+    throw new Error("prod へは master ブランチからのみデプロイできます");
   }
   return env;
 }

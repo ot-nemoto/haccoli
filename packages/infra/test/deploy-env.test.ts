@@ -10,11 +10,11 @@ import { resolveDeployEnv } from "../lib/deploy-env.js";
 describe("resolveDeployEnv", () => {
   it.each([
     [{ event: "push", ref: "refs/heads/develop" }, "dev"],
-    [{ event: "push", ref: "refs/heads/main" }, "prod"],
+    [{ event: "push", ref: "refs/heads/master" }, "prod"],
     [{ event: "workflow_dispatch", ref: "refs/heads/develop", inputEnv: "dev" }, "dev"],
-    [{ event: "workflow_dispatch", ref: "refs/heads/main", inputEnv: "prod" }, "prod"],
-    // main から dev を選ぶのは許す（prod の制限だけを守る）
-    [{ event: "workflow_dispatch", ref: "refs/heads/main", inputEnv: "dev" }, "dev"],
+    [{ event: "workflow_dispatch", ref: "refs/heads/master", inputEnv: "prod" }, "prod"],
+    // master から dev を選ぶのは許す（prod の制限だけを守る）
+    [{ event: "workflow_dispatch", ref: "refs/heads/master", inputEnv: "dev" }, "dev"],
   ])("%o は %s", (e, env) => {
     expect(resolveDeployEnv(e)).toBe(env);
   });
@@ -22,20 +22,22 @@ describe("resolveDeployEnv", () => {
   it.each([
     [
       { event: "workflow_dispatch", ref: "refs/heads/develop", inputEnv: "prod" },
-      "main ブランチからのみ",
+      "master ブランチからのみ",
     ],
     [
       { event: "workflow_dispatch", ref: "refs/heads/fix/1-x", inputEnv: "prod" },
-      "main ブランチからのみ",
+      "master ブランチからのみ",
     ],
     [{ event: "workflow_dispatch", ref: "refs/heads/develop", inputEnv: "stg" }, "dev か prod"],
     [{ event: "workflow_dispatch", ref: "refs/heads/develop" }, "（未指定）"],
     // ワークフローの on に無いイベント・ブランチでは、何かの間違いなのでデプロイしない
     [{ event: "push", ref: "refs/heads/feature/x" }, "デプロイしないイベント"],
-    [{ event: "pull_request", ref: "refs/heads/main" }, "デプロイしないイベント"],
-    // main という名前のタグから prod を選んでも、ブランチではないので拒否する
-    [{ event: "workflow_dispatch", ref: "refs/tags/main", inputEnv: "prod" }, "ブランチからだけ"],
-    [{ event: "push", ref: "refs/tags/main" }, "ブランチからだけ"],
+    // 本番のブランチは master。main からはデプロイしない
+    [{ event: "push", ref: "refs/heads/main" }, "デプロイしないイベント"],
+    [{ event: "pull_request", ref: "refs/heads/master" }, "デプロイしないイベント"],
+    // master という名前のタグから prod を選んでも、ブランチではないので拒否する
+    [{ event: "workflow_dispatch", ref: "refs/tags/master", inputEnv: "prod" }, "ブランチからだけ"],
+    [{ event: "push", ref: "refs/tags/master" }, "ブランチからだけ"],
   ])("%o は拒否する", (e, message) => {
     expect(() => resolveDeployEnv(e)).toThrow(message);
   });
@@ -64,7 +66,7 @@ describe("ワークフローからの実行（node で直接動かす）", () =>
   };
 
   it("結果を GITHUB_OUTPUT に env=... で書く", () => {
-    expect(run({ EVENT: "push", REF: "refs/heads/main", INPUT_ENV: "" })).toMatchObject({
+    expect(run({ EVENT: "push", REF: "refs/heads/master", INPUT_ENV: "" })).toMatchObject({
       code: 0,
       output: "env=prod\n",
     });
@@ -75,7 +77,7 @@ describe("ワークフローからの実行（node で直接動かす）", () =>
       run({ EVENT: "workflow_dispatch", REF: "refs/heads/develop", INPUT_ENV: "prod" }),
     ).toEqual({
       code: 1,
-      stdout: "::error::prod へは main ブランチからのみデプロイできます\n",
+      stdout: "::error::prod へは master ブランチからのみデプロイできます\n",
       output: "",
     });
   });
