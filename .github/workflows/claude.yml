@@ -56,6 +56,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # checkout の認証の情報（読み取り専用）が残っていると、Claude の push にそれが使われて 403 になるため、残さない
+          persist-credentials: false
 
       # Node.js の版は、CI（ci.yml）と同じものにする
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
