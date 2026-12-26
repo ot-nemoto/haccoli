@@ -72,6 +72,9 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 最初に渡すコメントは、持ち主と Claude のものだけにする（gh api で読み直した分には効かないので、下の指示 (11) でも止める）
           include_comments_by_actor: ${{ github.repository_owner }},claude[bot]
+          # bot が作った PR では、アクションの初期の設定で npm などが止められる。この仕組みで作った PR（作成者は claude[bot]）だけは、
+          # 直しを頼まれたときに検証できるように外す。Dependabot など、ほかの bot や書き込み権限のない人の PR では止めたままにする
+          restrict_untrusted_prs: ${{ (github.event.pull_request.user.login || github.event.issue.user.login) != 'claude[bot]' }}
           # CI の結果を読む権限を足す
           additional_permissions: |
             checks: read
