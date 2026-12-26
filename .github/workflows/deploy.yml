@@ -2,7 +2,7 @@ name: Deploy
 
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, master]
   workflow_dispatch:
     inputs:
       environment:
@@ -35,7 +35,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_ENV: ${{ inputs.environment }}
-          # ref_name ではなく ref（main という名前のタグとブランチを区別する）
+          # ref_name ではなく ref（master という名前のタグとブランチを区別する）
           REF: ${{ github.ref }}
         run: node packages/infra/lib/deploy-env.ts
 
