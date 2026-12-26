@@ -1,0 +1,53 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v python3 >/dev/null 2>&1 || exit 0; f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/check-gh-workflow.py\"; [ -f \"$f\" ] || { echo \"check-gh-workflow: フックのスクリプトが見つからないため、チェックを飛ばしました: $f\" >&2; exit 1; }; python3 \"$f\""
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge:*)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *auto_merge*)",
+      "Bash(git push --force:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git push origin master)",
+      "Bash(git push origin master *)",
+      "Bash(git push origin main)",
+      "Bash(git push origin main *)",
+      "Bash(git push *:master)",
+      "Bash(git push *:master *)",
+      "Bash(git push *:main)",
+      "Bash(git push *:main *)",
+      "Bash(git push origin develop)",
+      "Bash(git push origin develop *)",
+      "Bash(git push *:develop)",
+      "Bash(git push *:develop *)",
+      "Bash(git push * +*)",
+      "Bash(git push * origin master)",
+      "Bash(git push * origin master *)",
+      "Bash(git push *refs/heads/master)",
+      "Bash(git push *refs/heads/master *)",
+      "Bash(git push * origin main)",
+      "Bash(git push * origin main *)",
+      "Bash(git push *refs/heads/main)",
+      "Bash(git push *refs/heads/main *)",
+      "Bash(git push * origin develop)",
+      "Bash(git push * origin develop *)",
+      "Bash(git push *refs/heads/develop)",
+      "Bash(git push *refs/heads/develop *)"
+    ]
+  }
+}
