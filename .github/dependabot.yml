@@ -1,0 +1,33 @@
+# 依存パッケージ・Actions・Dev Container の更新 PR を毎週 develop 宛てに作る。
+# npm はルートの package-lock.json で全 workspace（packages/*）をまとめて見る。
+# Label は、共通ルール（.claude/WORKFLOW.md）にある ci だけを付ける
+# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    target-branch: develop
+    labels: [ci]
+    groups:
+      production-dependencies:
+        dependency-type: production
+      development-dependencies:
+        dependency-type: development
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: develop
+    labels: [ci]
+
+  - package-ecosystem: devcontainers
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: develop
+    labels: [ci]
