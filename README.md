@@ -63,7 +63,7 @@ PROVENIX_E2E_BASE_URL=http://localhost:5173 npm run e2e
 - `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Provenix`・`Provenix-ci` を dev・prod の両方の設定で）
 - `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。使い方は「[コメントから Claude に頼む](#コメントから-claude-に頼む)」
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
-- 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。デプロイジョブのサマリーに表示される
+- 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。公開リポジトリのため、URL はデプロイのログやサマリーに出さない。CloudFormation のスタック `Provenix` の Outputs（`WebUrl`）で確かめる（コマンドは [docs/runbook.md](docs/runbook.md) 1 章）
 
 ### 初回セットアップ（環境ごとに 1 回、管理者がローカルで実施）
 
@@ -104,15 +104,20 @@ AWS アカウントに GitHub の OIDC プロバイダが既にある場合（�
 
 リポジトリの Settings → Environments で `dev`（prod の場合は `prod`）を作成し、以下を設定する。
 
-| 種別                  | 名前                           | 値                                                                                                                                                   |
-| --------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Variable              | `AWS_ROLE_ARN`                 | 手順 2 の `DeployRoleArn`                                                                                                                            |
-| Variable              | `PROVENIX_FROM_EMAIL`          | 手順 1 で検証した送信元アドレス                                                                                                                      |
-| Variable（prod のみ） | `PROVENIX_ALARM_EMAIL`         | アラームの通知先（prod は必須。未設定だとデプロイが失敗する）                                                                                        |
-| Variable（任意）      | `PROVENIX_SES_VERIFIED_DOMAIN` | 送信元をドメイン単位で SES に認証した場合のドメイン。`PROVENIX_FROM_EMAIL` は @ 以降がこのドメインと完全に一致するアドレスにする（サブドメイン不可） |
-| Variable（任意）      | `PROVENIX_REGION`              | 既定 `ap-northeast-1`                                                                                                                                |
-| Deployment branches   | —                              | dev: `develop`、prod: `master` のみに制限                                                                                                            |
-| Required reviewers    | —                              | prod は設定を推奨                                                                                                                                    |
+| 種別                | 名前                           | 値                                                                                                                                                   |
+| ------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Secret              | `AWS_ROLE_ARN`                 | 手順 2 の `DeployRoleArn`                                                                                                                            |
+| Secret              | `PROVENIX_FROM_EMAIL`          | 手順 1 で検証した送信元アドレス                                                                                                                      |
+| Secret（prod のみ） | `PROVENIX_ALARM_EMAIL`         | アラームの通知先（prod は必須。未設定だとデプロイが失敗する）                                                                                        |
+| Secret（任意）      | `PROVENIX_SES_VERIFIED_DOMAIN` | 送信元をドメイン単位で SES に認証した場合のドメイン。`PROVENIX_FROM_EMAIL` は @ 以降がこのドメインと完全に一致するアドレスにする（サブドメイン不可） |
+| Variable（任意）    | `PROVENIX_REGION`              | 既定 `ap-northeast-1`                                                                                                                                |
+| Deployment branches | —                              | dev: `develop`、prod: `master` のみに制限                                                                                                            |
+| Required reviewers  | —                              | prod は設定を推奨                                                                                                                                    |
+
+公開リポジトリのため、ログに出て困る値は **Secret** にする（Variable の値は、ステップの見出しにそのまま出る）。必須の Secret がないと、デプロイは最初に止まる。ログに出さないための決まりは次のとおり。
+
+- AWS の認証は自前のアクション（`.github/actions/aws-oidc`）で行う。`aws-actions/configure-aws-credentials` は、アカウント ID を割り出せるロールの ID をログに出すため使わない
+- デプロイの前に、今のスタックの Outputs とスタック ID を伏せる。CDK が最後に出す Outputs と Stack ARN も表示しない
 
 #### 4. デプロイ
 
