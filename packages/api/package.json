@@ -7,14 +7,14 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1172.0",
-    "@aws-sdk/client-dynamodb": "^3.1172.0",
-    "@aws-sdk/client-s3": "^3.1175.0",
-    "@aws-sdk/lib-dynamodb": "^3.1172.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1199.0",
+    "@aws-sdk/client-dynamodb": "^3.1199.0",
+    "@aws-sdk/client-s3": "^3.1199.0",
+    "@aws-sdk/lib-dynamodb": "^3.1199.0",
     "@provenix/core": "*",
     "@provenix/shared": "*",
     "aws-jwt-verify": "^5.2.1",
-    "hono": "^4.13.19"
+    "hono": "^5.0.6"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.164",
