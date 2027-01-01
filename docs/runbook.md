@@ -25,7 +25,7 @@ npm run admin -- -e <env> <command> [options]
 - prod に対する変更操作では、実行前に確認を求められます。`-y` で省略できますが、通常は付けません。
 - `user:purge` は dev でも確認を求めます（`-y` で省略できますが、元に戻せない操作なので付けません）。
 - dev と prod は別の AWS アカウントにあり、スタック名（`Provenix`）・リソース名はどちらも同じです。どちらを操作するかは認証情報（`AWS_PROFILE` など）のアカウントで決まります。`-e` とそのアカウントのスタックの環境が違うときは、CLI は何もせずに止まります。
-- 画面の URL（`WebUrl`）は、デプロイジョブのサマリーか、次のコマンドで確かめます。
+- 画面の URL（`WebUrl`）は、次のコマンドか、CloudFormation の画面のスタック `Provenix` の Outputs で確かめます（公開リポジトリのため、デプロイのログやサマリーには出しません）。
 
 ```bash
 aws cloudformation describe-stacks --stack-name Provenix \
@@ -423,13 +423,15 @@ prod のアカウントに GitHub の OIDC プロバイダが既にある場合�
 
 | 種別                | 名前                           | 値                                                                               |
 | ------------------- | ------------------------------ | -------------------------------------------------------------------------------- |
-| Variable            | `AWS_ROLE_ARN`                 | 4.3 の `DeployRoleArn`                                                           |
-| Variable            | `PROVENIX_FROM_EMAIL`          | 送信元アドレス（@ 以降が 4.1 のドメイン。例: `no-reply@recruit.example.co.jp`）  |
-| Variable            | `PROVENIX_SES_VERIFIED_DOMAIN` | 4.1 のドメイン（例: `recruit.example.co.jp`）                                    |
-| Variable            | `PROVENIX_ALARM_EMAIL`         | アラームの通知先                                                                 |
+| Secret              | `AWS_ROLE_ARN`                 | 4.3 の `DeployRoleArn`                                                           |
+| Secret              | `PROVENIX_FROM_EMAIL`          | 送信元アドレス（@ 以降が 4.1 のドメイン。例: `no-reply@recruit.example.co.jp`）  |
+| Secret              | `PROVENIX_SES_VERIFIED_DOMAIN` | 4.1 のドメイン（例: `recruit.example.co.jp`）                                    |
+| Secret              | `PROVENIX_ALARM_EMAIL`         | アラームの通知先                                                                 |
 | Variable（任意）    | `PROVENIX_REGION`              | 既定 `ap-northeast-1`。変える場合は 4.3 のブートストラップも同じリージョンで行う |
 | Deployment branches | —                              | `master` のみ                                                                    |
 | Required reviewers  | —                              | 管理者を設定する                                                                 |
+
+公開リポジトリのため、Secret と書いた値は、必ず Secret（Environment secrets）に登録します。Variable にすると、値がデプロイのログにそのまま出ます。
 
 ### 4.5 デプロイする
 
@@ -455,7 +457,7 @@ prod のアカウントに GitHub の OIDC プロバイダが既にある場合�
 
    発生時のメールが届けば完了です。復旧時のメールも届くことを確かめます。
 
-通知先を変えるときは、`PROVENIX_ALARM_EMAIL` を変えて再デプロイし、新しいアドレスで確認メールを承認します。
+通知先を変えるときは、Secret `PROVENIX_ALARM_EMAIL` を変えて再デプロイし、新しいアドレスで確認メールを承認します。
 
 ### 4.7 動作を確かめる
 

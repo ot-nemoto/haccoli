@@ -43,10 +43,9 @@ jobs:
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # GitHub の Environment（dev / prod）ごとに変数・承認・ブランチ制限を設定する
-    environment:
-      name: ${{ needs.resolve.outputs.env }}
-      url: ${{ steps.outputs.outputs.web_url }}
+    # GitHub の Environment（dev / prod）ごとに Secret・変数・承認・ブランチ制限を設定する。
+    # 画面の URL はデプロイ履歴にも出さないため、url は指定しない
+    environment: ${{ needs.resolve.outputs.env }}
     concurrency:
       group: deploy-${{ needs.resolve.outputs.env }}
       cancel-in-progress: false
@@ -56,12 +55,24 @@ jobs:
     env:
       ENV_NAME: ${{ needs.resolve.outputs.env }}
       PROVENIX_REGION: ${{ vars.PROVENIX_REGION || 'ap-northeast-1' }}
-      PROVENIX_FROM_EMAIL: ${{ vars.PROVENIX_FROM_EMAIL }}
-      # アラームの通知先（prod のみ必須）
-      PROVENIX_ALARM_EMAIL: ${{ vars.PROVENIX_ALARM_EMAIL }}
-      # 送信元をドメイン単位で SES に認証した場合のドメイン（任意。PROVENIX_FROM_EMAIL の @ 以降と完全に一致させる）
-      PROVENIX_SES_VERIFIED_DOMAIN: ${{ vars.PROVENIX_SES_VERIFIED_DOMAIN }}
     steps:
+      # 登録漏れは、時間のかかるインストールの前に止める
+      - name: Check secrets
+        env:
+          HAS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
+          HAS_FROM_EMAIL: ${{ secrets.PROVENIX_FROM_EMAIL != '' }}
+          HAS_ALARM_EMAIL: ${{ secrets.PROVENIX_ALARM_EMAIL != '' }}
+        run: |
+          missing=()
+          [ "$HAS_ROLE_ARN" = "true" ] || missing+=(AWS_ROLE_ARN)
+          [ "$HAS_FROM_EMAIL" = "true" ] || missing+=(PROVENIX_FROM_EMAIL)
+          # アラームの通知先は prod だけ必須
+          if [ "$ENV_NAME" = "prod" ] && [ "$HAS_ALARM_EMAIL" != "true" ]; then missing+=(PROVENIX_ALARM_EMAIL); fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Environment ${ENV_NAME} の Secret に ${missing[*]} を登録してください（Variable ではログに値が出るため使いません。README の「GitHub の Environment を設定する」）"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -73,34 +84,75 @@ jobs:
       - run: npm test
       - run: npm run web:build
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      # 公開リポジトリのログに、アカウント ID・メールアドレス・URL・リソース名を出さない。
+      # configure-aws-credentials は、アカウント ID を割り出せるロールの ID をログに出すため使わない
+      - uses: ./.github/actions/aws-oidc
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ env.PROVENIX_REGION }}
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          region: ${{ env.PROVENIX_REGION }}
+
+      # 今のスタックの Outputs（URL・バケット名など）とスタック ID を伏せる（デプロイのエラーの文に出たときのため）。
+      # デプロイ用ロールはスタックを直接読めないので、CDK のブートストラップの deploy ロールを引き受けて読む。
+      # EnvName（dev など）とテーブル名（provenix・provenix-audit）は、コードにある固定の名前で、
+      # 伏せるとログのほかの部分まで読めなくなるため除く
+      - name: Mask stack outputs
+        env:
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          account="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
+          # エラーの詳細（ARN を含みうる）は、公開のログに出さない
+          if ! creds=$(aws sts assume-role --role-session-name mask-outputs --output json \
+            --role-arn "arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-${AWS_REGION}" 2>/dev/null); then
+            echo "::warning::CDK の deploy ロールを引き受けられず、スタックの Outputs を伏せられませんでした"
+            exit 0
+          fi
+          AWS_ACCESS_KEY_ID=$(jq -r '.Credentials.AccessKeyId' <<<"$creds")
+          AWS_SECRET_ACCESS_KEY=$(jq -r '.Credentials.SecretAccessKey' <<<"$creds")
+          AWS_SESSION_TOKEN=$(jq -r '.Credentials.SessionToken' <<<"$creds")
+          for v in "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN"; do echo "::add-mask::$v"; done
+          if ! stack=$(aws cloudformation describe-stacks --stack-name Provenix --output json 2>"$RUNNER_TEMP/describe-error"); then
+            if grep -q "does not exist" "$RUNNER_TEMP/describe-error"; then
+              echo "スタックがまだないため、伏せるものはありません（初回のデプロイ）"
+            else
+              echo "::warning::スタックを読めず、Outputs を伏せられませんでした"
+            fi
+            exit 0
+          fi
+          count=0
+          while IFS= read -r v; do
+            [ -n "$v" ] || continue
+            echo "::add-mask::$v"
+            # URL はドメインだけでも伏せる
+            case "$v" in https://*) host="${v#https://}"; echo "::add-mask::${host%%/*}" ;; esac
+            count=$((count + 1))
+          done < <(jq -r '.Stacks[0] | .StackId, ((.Outputs // [])[]
+            | select(.OutputKey | IN("EnvName", "TableName", "AuditTableName") | not) | .OutputValue)' <<<"$stack")
+          echo "スタックの値を ${count} 件伏せました"
 
       - name: CDK deploy
         env:
-          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          PROVENIX_FROM_EMAIL: ${{ secrets.PROVENIX_FROM_EMAIL }}
+          # アラームの通知先（prod のみ必須）
+          PROVENIX_ALARM_EMAIL: ${{ secrets.PROVENIX_ALARM_EMAIL }}
+          # 送信元をドメイン単位で SES に認証した場合のドメイン（任意。PROVENIX_FROM_EMAIL の @ 以降と完全に一致させる）
+          PROVENIX_SES_VERIFIED_DOMAIN: ${{ secrets.PROVENIX_SES_VERIFIED_DOMAIN }}
         # デプロイ先のアカウントは、引き受けたロールのアカウント。ロールは GitHub の Environment
-        # ごとにしか信頼しない（Provenix-ci）ので、環境とアカウントの組み合わせはここで決まる
-        run: >-
-          PROVENIX_ACCOUNT_ID="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
-          npm run cdk -- deploy Provenix
-          -c env="$ENV_NAME"
-          --require-approval never
-          --outputs-file cdk-outputs.json
-
-      - id: outputs
-        name: Show outputs
-        working-directory: packages/infra
+        # ごとにしか信頼しない（Provenix-ci）ので、環境とアカウントの組み合わせはここで決まる。
+        # CDK が最後に出す Outputs と Stack ARN は表示しない（初回など、まだ伏せていない値があるため）
         run: |
-          url=$(jq -r '.Provenix.WebUrl' cdk-outputs.json)
-          echo "web_url=$url" >> "$GITHUB_OUTPUT"
+          set -o pipefail
+          PROVENIX_ACCOUNT_ID="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")" \
+            npm run cdk -- deploy Provenix -c env="$ENV_NAME" --require-approval never 2>&1 \
+            | awk '/^Outputs:/ { skip = 1 } /Total time/ { skip = 0 } !skip { print; fflush() }'
+
+      - name: Link to stack outputs
+        run: |
+          console="https://${AWS_REGION}.console.aws.amazon.com/cloudformation/home?region=${AWS_REGION}"
           {
             echo "### Provenix（$ENV_NAME）"
             echo ""
-            echo "| | URL |"
-            echo "|---|---|"
-            echo "| 候補者ログイン | $url/login |"
-            echo "| 採点者ログイン | $url/grader/login |"
+            echo "画面の URL は、公開のログに出していません。${ENV_NAME} の AWS アカウントにログインして、スタック Provenix の Outputs（\`WebUrl\`）で確かめてください。"
+            echo ""
+            echo "- [Provenix の Outputs](${console}#/stacks/outputs?stackId=Provenix)"
           } >> "$GITHUB_STEP_SUMMARY"
