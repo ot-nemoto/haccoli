@@ -30,6 +30,7 @@ PR を出す前に、CI（`.github/workflows/ci.yml`）と同じ確認を通す�
 ### ブランチとデプロイ
 
 - `develop`（デフォルトブランチ）へのマージで dev に、`master` へのマージで prod に、自動でデプロイされる。PR は `develop` 宛てに作る。`master` は、prod を作るまでない。
+- Dependabot の PR（`.github/dependabot.yml`）は、Issue がなくてよい。
 - デプロイ（`npm run deploy`・ワークフローの手動実行）と、管理 CLI（`npm run admin`）の実行は、ユーザーから指示があったときだけ行う。
 
 ### 守ること
