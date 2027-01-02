@@ -18,13 +18,15 @@ updates:
         update-types: ["version-update:semver-major"]
     groups:
       # ライブラリ（本番用）だけが上がると、コマンド（開発用）が古すぎて synth が失敗するため、一緒に上げる。
-      # 先に書いたグループが優先されるので、先頭に置く
+      # ほかのグループの PR が開いていると、そちらに取られるため、下の 2 つのグループから明示して外す
       aws-cdk:
         patterns: [aws-cdk, aws-cdk-lib]
       production-dependencies:
         dependency-type: production
+        exclude-patterns: [aws-cdk-lib]
       development-dependencies:
         dependency-type: development
+        exclude-patterns: [aws-cdk]
 
   - package-ecosystem: github-actions
     directory: /
