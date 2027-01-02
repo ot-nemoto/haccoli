@@ -29,7 +29,13 @@ function synth(envName: "dev" | "prod"): Template {
   };
   const config = loadConfig((key) => ctx[key]);
   return synthTemplate(
-    (app, webDistDir) => new ProvenixStack(app, "Provenix", { env, webDistDir, config }),
+    (app, webDistDir) =>
+      new ProvenixStack(app, "Provenix", {
+        env,
+        webDistDir,
+        config,
+        githubSubjectPrefixes: ["repo:owner/repo", "repo:owner@1/repo@2"],
+      }),
   );
 }
 
@@ -304,6 +310,90 @@ describe("CI のデプロイ用ロール", () => {
     });
     // StringLike などで条件を緩めていない
     expect(Object.keys(statements[0].Condition)).toEqual(["StringEquals"]);
+  });
+});
+
+describe("E2E 用のロール（GitHub Actions。README の「E2E テスト」）", () => {
+  const e2eRoles = (t: Template) =>
+    resourcesOf(t, "AWS::IAM::Role").filter((r) => r.Properties.RoleName === "provenix-github-e2e");
+
+  it("dev だけに作り、prod には作らない（GitHub の OIDC を信頼するロールが 1 つもない）", () => {
+    expect(e2eRoles(dev)).toHaveLength(1);
+    expect(e2eRoles(prod)).toHaveLength(0);
+    expect(JSON.stringify(resourcesOf(prod, "AWS::IAM::Role"))).not.toContain(
+      "AssumeRoleWithWebIdentity",
+    );
+  });
+
+  it("信頼するのは、GitHub の Environment dev からの OIDC トークンだけ", () => {
+    const role = e2eRoles(dev)[0];
+    const statements = role?.Properties.AssumeRolePolicyDocument.Statement;
+    expect(statements).toHaveLength(1);
+    expect(statements[0].Action).toBe("sts:AssumeRoleWithWebIdentity");
+    expect(statements[0].Condition).toEqual({
+      StringEquals: {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": [
+          "repo:owner/repo:environment:dev",
+          "repo:owner@1/repo@2:environment:dev",
+        ],
+      },
+    });
+    expect(role?.Properties.ManagedPolicyArns).toBeUndefined();
+    expect(role?.Properties.Policies).toBeUndefined();
+  });
+
+  it("権限は E2E の準備と後片付けに使う操作だけで、対象をこのスタックのリソースに絞る", () => {
+    const policies = resourcesOf(dev, "AWS::IAM::Policy").filter((p) =>
+      String(p.Properties.PolicyName).startsWith("E2e"),
+    );
+    expect(policies).toHaveLength(1);
+    const statements = policies[0]?.Properties.PolicyDocument.Statement as {
+      Action: string | string[];
+      Effect: string;
+      Resource: unknown;
+    }[];
+    expect(statements.map((s) => [s.Effect, [s.Action].flat()])).toEqual([
+      ["Allow", ["cloudformation:DescribeStacks"]],
+      [
+        "Allow",
+        [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:BatchWriteItem",
+          "dynamodb:ConditionCheckItem",
+        ],
+      ],
+      [
+        "Allow",
+        ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+      ],
+      [
+        "Allow",
+        [
+          "cognito-idp:AdminCreateUser",
+          "cognito-idp:AdminSetUserPassword",
+          "cognito-idp:AdminDeleteUser",
+          "cognito-idp:AdminAddUserToGroup",
+          "cognito-idp:AdminRemoveUserFromGroup",
+          "cognito-idp:AdminListGroupsForUser",
+        ],
+      ],
+      ["Allow", ["s3:ListBucketVersions"]],
+      ["Allow", ["s3:DeleteObjectVersion"]],
+    ]);
+    const [stack, ...rest] = statements;
+    expect(JSON.stringify(stack?.Resource)).toContain(
+      `:cloudformation:ap-northeast-1:${ACCOUNT}:stack/Provenix/*`,
+    );
+    for (const s of rest) {
+      // ほかは、このスタックのリソースの参照（GetAtt・それを含む Join）だけ
+      for (const r of [s.Resource].flat()) expect(JSON.stringify(r)).toContain("Fn::GetAtt");
+    }
   });
 });
 

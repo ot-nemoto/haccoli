@@ -15,18 +15,21 @@ const env = {
   region: process.env.PROVENIX_REGION ?? "ap-northeast-1",
 };
 
+// GitHub Actions の OIDC トークンの sub の接頭辞。
+// 従来形式と immutable subject 形式（リポジトリ設定で有効）の両方を許可する
+const subjectPrefixes = [
+  `repo:${(ctx("githubRepo") as string | undefined) ?? "ot-nemoto/provenix"}`,
+  (ctx("githubSubjectPrefix") as string | undefined) ??
+    "repo:ot-nemoto@41175383/provenix@1464083865",
+];
+
 let stack: ProvenixStack | CiStack;
 if (ctx("ci") === "true" || ctx("ci") === true) {
   // GitHub Actions 用デプロイロール（-c ci=true のときのみ。初回に管理者が手動デプロイ）
   stack = new CiStack(app, "Provenix-ci", {
     env,
     envName,
-    // 従来形式と immutable subject 形式（リポジトリ設定で有効）の両方を許可する
-    subjectPrefixes: [
-      `repo:${(ctx("githubRepo") as string | undefined) ?? "ot-nemoto/provenix"}`,
-      (ctx("githubSubjectPrefix") as string | undefined) ??
-        "repo:ot-nemoto@41175383/provenix@1464083865",
-    ],
+    subjectPrefixes,
     existingOidcProviderArn: ctx("oidcProviderArn") as string | undefined,
   });
 } else {
@@ -35,6 +38,7 @@ if (ctx("ci") === "true" || ctx("ci") === true) {
     env,
     config,
     webDistDir: fileURLToPath(new URL("../../web/dist", import.meta.url)),
+    githubSubjectPrefixes: subjectPrefixes,
   });
 }
 

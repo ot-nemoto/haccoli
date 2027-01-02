@@ -25,7 +25,7 @@ PR を出す前に、CI（`.github/workflows/ci.yml`）と同じ確認を通す�
   npm run cdk -- synth Provenix-ci -c env=prod -c ci=true --quiet
   ```
 
-- E2E（`npm run e2e`）は、デプロイ済みの dev に対して流すため、dev の AWS の認証が要る。認証がない環境（コメントから起動したときなど）では流さず、確認事項に「（人が確認）」と書いて、マージのあとの確認を依頼する。
+- E2E は、デプロイ済みの dev に対して流すため、PR を出す前には流せない。マージのあとに、GitHub Actions の手動実行（`.github/workflows/e2e.yml`、ブランチは `develop`）か、dev の AWS の認証がある手元（`npm run e2e`）で流す。**手動実行も、ユーザーから指示があったときだけ行う。** E2E での確認が要る変更は、確認事項に「（マージの後）E2E」と書く。
 
 ### ブランチとデプロイ
 
