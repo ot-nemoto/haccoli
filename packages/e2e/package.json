@@ -8,7 +8,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1172.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1199.0",
     "@provenix/admin-cli": "*",
     "@provenix/core": "*",
     "@provenix/shared": "*"
