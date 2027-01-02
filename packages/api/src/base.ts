@@ -9,6 +9,7 @@ import {
 } from "@provenix/core";
 import type { ApiErrorBody } from "@provenix/shared";
 import { Hono } from "hono";
+import { routePath } from "hono/route";
 import { type AppEnv, authenticate, requireOrigin, requireRequestHeader } from "./auth.js";
 import type { BaseApiDeps } from "./deps.js";
 import { ApiError } from "./errors.js";
@@ -32,9 +33,10 @@ export function createBaseApp(
       JSON.stringify({
         msg: "request",
         method: c.req.method,
-        // 実パス（ID を含むが email 等の個人情報は含まない）と、一致したルートのパターン
+        // 実パス（ID を含むが email 等の個人情報は含まない）と、要求されたルートのパターン。
+        // next() の後の routePath(c) はこのミドルウェア自身（/api/*）になるため、最後に一致したルートを取る
         path: c.req.path,
-        route: c.req.routePath,
+        route: routePath(c, -1),
         status: c.res.status,
         sub: c.get("user")?.sub,
         ms: Date.now() - started,
@@ -52,7 +54,7 @@ export function createBaseApp(
           status: known.status,
           code: known.code,
           ...(known.detail ? { detail: known.detail } : {}),
-          route: c.req.routePath,
+          route: routePath(c),
         }),
       );
       return c.json<ApiErrorBody>(

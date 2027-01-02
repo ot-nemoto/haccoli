@@ -16,9 +16,9 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { handle } from "@hono/aws-lambda";
 import type { FileStore } from "@provenix/core";
 import { mockClient } from "aws-sdk-client-mock";
-import { handle } from "hono/aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { adminLambdaOptions, createAdminApp } from "./admin-app.js";
 import { createApp } from "./app.js";
@@ -1107,7 +1107,7 @@ describe("GET /api/admin/exams/:examId/results.csv", () => {
   });
 });
 
-describe("管理者 API の Lambda（hono/aws-lambda を通す）", () => {
+describe("管理者 API の Lambda（@hono/aws-lambda を通す）", () => {
   /** API Gateway（HTTP API）から Lambda に届くイベント */
   const lambdaEvent = (path: string) =>
     ({
@@ -1133,7 +1133,7 @@ describe("管理者 API の Lambda（hono/aws-lambda を通す）", () => {
       },
     }) as unknown as Parameters<ReturnType<typeof handle>>[0];
 
-  it("採点結果の CSV は base64 で返し、先頭の BOM を残す（テキストで返すとアダプターが BOM を取り除く）", async () => {
+  it("採点結果の CSV は base64 で返し、先頭の BOM を残す", async () => {
     withAttempt({ ...ATT, status: "SUBMITTED" });
     ddbMock.on(ScanCommand).resolves({ Items: [ATT] });
     const handler = handle(createAdminApp(deps), adminLambdaOptions);

@@ -1,4 +1,4 @@
-import { defaultIsContentTypeBinary } from "hono/aws-lambda";
+import { defaultIsContentTypeBinary } from "@hono/aws-lambda";
 import { adminRoutes } from "./admin.js";
 import { requireRole } from "./auth.js";
 import { createBaseApp } from "./base.js";
@@ -20,9 +20,9 @@ export function createAdminApp(deps: AdminApiDeps) {
 }
 
 /**
- * 管理者 API の Lambda のアダプターの設定。hono/aws-lambda はテキストの応答を res.text() で読み直して
- * 返すため、先頭の BOM が取り除かれる。採点結果の CSV（Excel で文字化けしないよう BOM を付ける）は
- * バイナリ（base64）として返し、バイト列のまま届ける
+ * 管理者 API の Lambda のアダプターの設定。採点結果の CSV（Excel で文字化けしないよう BOM を付ける）は
+ * バイナリ（base64）として返し、アダプターでの文字列への変換に左右されず、バイト列のまま届ける。
+ * CSV の大きさの上限（docs/design.md §14）も、base64 で返す前提で決めている
  */
 export const adminLambdaOptions = {
   isContentTypeBinary: (contentType: string) =>

@@ -1,9 +1,11 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { handle } from "@hono/aws-lambda";
+import { StateError } from "@provenix/core";
 import { mockClient } from "aws-sdk-client-mock";
-import { handle } from "hono/aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
+import { createBaseApp } from "./base.js";
 import type { LoginService } from "./login.js";
 import { restartLogin, retryCode } from "./login.js";
 import {
@@ -85,13 +87,40 @@ describe("GET /api/me（Cookie のセッション。docs/design.md §17.5）", (
     const line = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
     expect(line).toMatchObject({
       path: "/api/grader/attempts/a-1",
-      route: "/api/grader/*",
+      route: "/api/grader/attempts/:attemptId",
       status: 403,
       sub: "sub-c",
     });
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/cand@example\.com|山田/);
     expect(JSON.stringify(log.mock.calls)).not.toContain(sid);
   });
+
+  it.each([
+    ["成功", "/api/items/1", true, 200, "/api/items/:id"],
+    ["ハンドラのエラー", "/api/items/conflict", true, 409, "/api/items/:id"],
+    ["未ログイン", "/api/items/1", false, 401, "/api/items/:id"],
+    ["無いルート", "/api/nope", true, 404, "/api/*"],
+  ])(
+    "要求のログの route は、要求されたルートのパターン（%s）",
+    async (_, path, loggedIn, status, route) => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const app = createBaseApp({
+        ddb,
+        tableName: "table",
+        sessions,
+        originSecret: TEST_ORIGIN_SECRET,
+      });
+      app.get("/items/:id", (c) => {
+        if (c.req.param("id") === "conflict") throw new StateError("INVALID", "状態が違います");
+        return c.json({});
+      });
+      const sid = loggedIn ? sessions.add("sub-c", ["candidate"]) : undefined;
+      await app.request(path, { headers: requestHeaders(sid, "GET", {}) });
+      const lines = log.mock.calls.map((a) => JSON.parse(String(a[0])));
+      expect(lines.at(-1)).toMatchObject({ msg: "request", path, route, status });
+      if (status === 409) expect(lines[0]).toMatchObject({ msg: "client_error", status, route });
+    },
+  );
 
   it("Cookie が無ければ 401（UNAUTHORIZED）", async () => {
     const res = await call("/api/me");
