@@ -1041,6 +1041,8 @@ sequenceDiagram
   - sessionStorage・localStorage にログインの情報が無く、Cookie が HttpOnly（今の「localStorage を使わない」テストを置き換える）
 - 今のトークンの更新・8 時間を過ぎたときのテスト（§4.2 v1.4・#94）は、セッションの形に合わせて書き換える
 
+- E2E は、手元のほか、GitHub Actions の手動実行でも流せる（`.github/workflows/e2e.yml`。公開のログに値を出さない）。dev にだけ作る専用の IAM ロール（`packages/infra/lib/e2e-role.ts`）を OIDC で引き受ける
+
 ### 17.11 移行
 
 - prod は構築前のため、移行はしない

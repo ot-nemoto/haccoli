@@ -39,7 +39,16 @@ npm run e2e
 PROVENIX_E2E_BASE_URL=http://localhost:5173 npm run e2e
 ```
 
-- dev アカウントの AWS 認証情報が必要（管理 CLI と同じ）。対象は dev に固定しており、prod には実行できない
+上のコマンドは、手元から流す場合のもの。手元の環境がなくても、次のとおり GitHub Actions から流せる。
+
+- Actions → **E2E** → **Run workflow** で、ブランチに `develop` を選んで実行する（`.github/workflows/e2e.yml`）。自動では動かない。デプロイの途中には流さない（新しい画面に切り替わる途中で失敗しうる）
+- AWS の認証は OIDC で、E2E 専用のロール `provenix-github-e2e` を使う。ロールは `Provenix` スタックが dev にだけ作る（`packages/infra/lib/e2e-role.ts`）。Secret は、デプロイ用の `AWS_ROLE_ARN` からアカウントを読むだけで、追加の登録は要らない
+- 公開リポジトリのため、ログに出すのは、テスト名・成否・失敗した場所（ファイルと行）・エラーの種類の名前・AWS に拒否された操作の名前だけ（`packages/e2e/src/public-reporter.ts`）。比べた値やエラーの文は出さず、トレース・画面の写真・HTML の報告も残さない。詳しい内容が要るときは手元で流す
+- E2E が AWS の新しい操作を使うようになったら、ロールの権限にも足す
+
+テストの内容と決まりは次のとおり（どちらから流しても同じ）。
+
+- 手元から流すときは、dev アカウントの AWS 認証情報が必要（管理 CLI と同じ）。対象は dev に固定しており、prod には実行できない
 - ログインはメール OTP のため自動化できない。テストの仕組みが IAM でログインのセッションを DynamoDB に作り、その ID を Cookie に入れて画面を開く（docs/design.md §17.10）。作ったセッションは終了時に消す。**OTP を入力するログイン画面はテストの対象外**（マージ後に手動で確かめる）
 - テスト用の候補者（`e2e-cand-…@example.com`）は実行ごとに作り、終了時に `user:purge` と同じ処理で削除する（途中で失敗しても、取消・採点の確定をしてから削除する）
 - 採点者 `e2e-grader@example.com` は削除できないため使い回す。終了時に、その実行で作ったセッションを消す
@@ -61,6 +70,7 @@ PROVENIX_E2E_BASE_URL=http://localhost:5173 npm run e2e
 
 - `.github/workflows/deploy.yml`: デプロイ先の判定 → lint / 型チェック / テスト → SPA ビルド → `cdk deploy`。手動実行（workflow_dispatch）も可能。prod へは手動実行でも master からだけ（判定は `packages/infra/lib/deploy-env.ts`、UT あり）
 - `.github/workflows/ci.yml`: PR で lint / 型チェック / テスト / SPA ビルド / `cdk synth`（`Provenix`・`Provenix-ci` を dev・prod の両方の設定で）
+- `.github/workflows/e2e.yml`: dev に対する E2E。手動実行だけ（「[E2E テスト](#e2e-テストdev-環境)」）
 - `.github/workflows/claude.yml`: Issue・PR のコメントなどに `@claude` と書くと、GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成をする。動かせるのはリポジトリの持ち主だけ。AWS の認証は渡さない。使い方は「[コメントから Claude に頼む](#コメントから-claude-に頼む)」
 - AWS 認証は OIDC（GitHub にアクセスキーを置かない）
 - 画面 URL は当面 CloudFront の既定ドメイン（`https://xxxx.cloudfront.net`）。公開リポジトリのため、URL はデプロイのログやサマリーに出さない。CloudFormation のスタック `Provenix` の Outputs（`WebUrl`）で確かめる（コマンドは [docs/runbook.md](docs/runbook.md) 1 章）

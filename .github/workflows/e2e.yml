@@ -1,0 +1,84 @@
+name: E2E
+
+# dev に対する E2E（packages/e2e）。必要なときだけ、手動で develop から流す（README の「E2E テスト」）
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# deploy-dev と同じグループにはしない（待っているデプロイを取り消してしまうため）
+concurrency:
+  group: e2e-dev
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # prod では流さない。E2E 用のロールは dev にだけあり、この Environment だけを信頼する
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write # OIDC で AWS ロールを引き受ける
+    env:
+      PROVENIX_REGION: ${{ vars.PROVENIX_REGION || 'ap-northeast-1' }}
+    steps:
+      - name: Check branch and secret
+        env:
+          HAS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/develop" ]; then
+            echo "::error::E2E は develop から実行してください（dev には develop がデプロイされているため）"
+            exit 1
+          fi
+          if [ "$HAS_ROLE_ARN" != "true" ]; then
+            echo "::error::Environment dev の Secret に AWS_ROLE_ARN を登録してください"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx -w @provenix/e2e playwright install --with-deps --only-shell chromium
+
+      # E2E 用のロール（packages/infra/lib/e2e-role.ts）の ARN は、デプロイ用のロールと同じアカウントから組み立てる
+      - name: Resolve E2E role
+        id: role
+        env:
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          account="$(cut -d: -f5 <<<"$AWS_ROLE_ARN")"
+          arn="arn:aws:iam::${account}:role/provenix-github-e2e"
+          echo "::add-mask::$account"
+          echo "::add-mask::$arn"
+          # 伏せた値はジョブの中だけで使う（ジョブの outputs には出さない）
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/aws-oidc
+        with:
+          role-arn: ${{ steps.role.outputs.arn }}
+          region: ${{ env.PROVENIX_REGION }}
+
+      # 公開のログに、URL・リソース名を出さない（報告に値は出さないが、念のため伏せる）。
+      # EnvName とテーブル名はコードにある固定の名前なので除く（deploy.yml の同じ名前の手順と同じ）
+      - name: Mask stack outputs
+        run: |
+          # エラーの詳細（ARN を含みうる）は、公開のログに出さない
+          if ! stack=$(aws cloudformation describe-stacks --stack-name Provenix --output json 2>/dev/null); then
+            echo "::error::スタック Provenix を読めませんでした。dev へのデプロイが済んでいるか確かめてください"
+            exit 1
+          fi
+          while IFS= read -r v; do
+            [ -n "$v" ] || continue
+            echo "::add-mask::$v"
+            # URL はドメインだけでも伏せる
+            case "$v" in https://*) host="${v#https://}"; echo "::add-mask::${host%%/*}" ;; esac
+          done < <(jq -r '.Stacks[0] | .StackId, ((.Outputs // [])[]
+            | select(.OutputKey | IN("EnvName", "TableName", "AuditTableName") | not) | .OutputValue)' <<<"$stack")
+
+      # 報告は packages/e2e/src/public-reporter.ts（GITHUB_ACTIONS のときに使う）。
+      # test-results・playwright-report は、セッション ID や画面の内容を含みうるため、アップロードしない
+      - run: npm run e2e

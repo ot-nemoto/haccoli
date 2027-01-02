@@ -9,6 +9,7 @@ import { Api, ORIGIN_HEADER } from "./api.js";
 import { Auth } from "./auth.js";
 import type { EnvConfig } from "./config.js";
 import { Data } from "./data.js";
+import { E2eRole } from "./e2e-role.js";
 import { Monitoring } from "./monitoring.js";
 import { Storage, submissionsBucketName } from "./storage.js";
 import { Web } from "./web.js";
@@ -16,6 +17,8 @@ import { Web } from "./web.js";
 export interface ProvenixStackProps extends StackProps {
   config: EnvConfig;
   webDistDir: string;
+  /** GitHub Actions の OIDC トークンの sub の接頭辞。指定すると、dev に E2E 用のロールを作る（e2e-role.ts） */
+  githubSubjectPrefixes?: string[];
 }
 
 /**
@@ -69,6 +72,17 @@ export class ProvenixStack extends Stack {
         httpApi: api.httpApi,
         apiFunction: api.handler,
         adminFunction: api.adminHandler,
+      });
+    }
+
+    // E2E は dev だけに流す。prod にはロールを作らない
+    if (props.config.envName === "dev" && props.githubSubjectPrefixes) {
+      new E2eRole(this, "E2e", {
+        subjectPrefixes: props.githubSubjectPrefixes,
+        userPool: auth.userPool,
+        table: data.table,
+        auditTable: data.auditTable,
+        submissions: storage.submissions,
       });
     }
 
