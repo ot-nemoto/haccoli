@@ -2,7 +2,7 @@
 
 - ステータス: Draft v1.6
 - 対象: MVP（最小構成）
-- 前提スタック: TypeScript / Node.js（devcontainer: `typescript-node:24`）、AWS
+- 前提スタック: TypeScript / Node.js 24、AWS
 
 ### 改訂履歴
 
@@ -512,7 +512,7 @@ provenix/
    └─ runbook.md    # 運用手順書
 ```
 
-- Lint/Format: Biome（devcontainer に導入済み）
+- Lint/Format: Biome
 - テスト: Vitest（core はユニットテスト中心。DynamoDB・Cognito・S3 は `aws-sdk-client-mock` でモックする）。画面は E2E（Playwright、dev 環境）
 
 ---
