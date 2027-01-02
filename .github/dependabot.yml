@@ -12,7 +12,15 @@ updates:
       day: monday
     target-branch: develop
     labels: [ci]
+    ignore:
+      # 実行環境（Lambda・CI）の Node.js の版に合わせる。Node.js の版を上げるときに、手で一緒に上げる
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
+      # ライブラリ（本番用）だけが上がると、コマンド（開発用）が古すぎて synth が失敗するため、一緒に上げる。
+      # 先に書いたグループが優先されるので、先頭に置く
+      aws-cdk:
+        patterns: [aws-cdk, aws-cdk-lib]
       production-dependencies:
         dependency-type: production
       development-dependencies:
